@@ -1,3 +1,6 @@
+# Author: Emmanuel COLUSSI
+# Copyright (c) 2026 Emmanuel COLUSSI
+# SPDX-License-Identifier: MIT
 """
 backends/llm.py — Large Language Model Abstraction Layer
 
@@ -27,9 +30,12 @@ Generation parameters in config/kira.yaml (defaults below) :
 """
 
 import os
+from typing import NotRequired, TypedDict
+
 from dotenv import load_dotenv
 
 load_dotenv()
+
 
 # ──------------------------- Load config from kira.yaml if available ──-------------------------
 # Fallback to default values if kira.yaml is absent
@@ -39,9 +45,7 @@ def _load_kira_config() -> dict:
     path = "config/kira.yaml"
 
     if not os.path.exists(path):
-        raise FileNotFoundError(
-            f"Missing required config file: {path}"
-        )
+        raise FileNotFoundError(f"Missing required config file: {path}")
 
     with open(path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f) or {}
@@ -51,6 +55,16 @@ def _load_kira_config() -> dict:
 
     llm = cfg["llm"]
 
+    keep_alive = llm.get("ollama_keep_alive", -1)
+    if type(keep_alive) is not int or keep_alive < -1:
+        raise ValueError(
+            "llm.ollama_keep_alive must be -1 or a non-negative integer in seconds"
+        )
+
+    thinking = llm.get("ollama_think")
+    if thinking is not None and type(thinking) is not bool:
+        raise ValueError("llm.ollama_think must be a boolean or null")
+
     return {
         "backend": llm["backend"],
         "model": llm["model"],
@@ -59,20 +73,29 @@ def _load_kira_config() -> dict:
         "repeat_penalty": float(llm["repeat_penalty"]),
         "context_size": int(llm["context_size"]),
         "num_predict": int(llm["num_predict"]),
+        "ollama_keep_alive": keep_alive,
+        "ollama_think": thinking,
     }
 
 
 _cfg = _load_kira_config()
 
-LLM_BACKEND        = _cfg["backend"]
-LLM_MODEL          = _cfg["model"]
-LLM_TEMPERATURE    = _cfg["temperature"]
-LLM_TOP_P          = _cfg["top_p"]
+LLM_BACKEND = _cfg["backend"]
+LLM_MODEL = _cfg["model"]
+LLM_TEMPERATURE = _cfg["temperature"]
+LLM_TOP_P = _cfg["top_p"]
 LLM_REPEAT_PENALTY = _cfg["repeat_penalty"]
-LLM_CTX            = _cfg["context_size"]
-LLM_NUM_PREDICT    = _cfg["num_predict"]
+LLM_CTX = _cfg["context_size"]
+LLM_NUM_PREDICT = _cfg["num_predict"]
+LLM_KEEP_ALIVE = _cfg["ollama_keep_alive"]
+LLM_THINK: bool | None = _cfg["ollama_think"]
 
-_backend_instance = None
+class ThinkingOptions(TypedDict):
+    think: NotRequired[bool]
+
+
+_backend_instance: _OllamaBackend | _LlamaCppBackend | _OpenAIBackend | None = None
+
 
 def _load_backend():
     global _backend_instance
@@ -86,14 +109,17 @@ def _load_backend():
     elif LLM_BACKEND == "openai":
         _backend_instance = _OpenAIBackend()
     else:
-        raise ValueError(f"Unknown LLM_BACKEND: '{LLM_BACKEND}'. "
-                         f"Valid values: ollama, llama_cpp, openai")
+        raise ValueError(
+            f"Unknown LLM_BACKEND: '{LLM_BACKEND}'. "
+            f"Valid values: ollama, llama_cpp, openai"
+        )
 
     print(f"✅ LLM backend loaded: {LLM_BACKEND} ({LLM_MODEL})")
     return _backend_instance
 
 
 # ──------------------------- Public interface (server.py only calls these two functions) ──-------------------------
+
 
 def chat(messages: list[dict], tools: list[dict] | None = None) -> dict:
     """
@@ -111,25 +137,65 @@ def backend_name() -> str:
     return LLM_BACKEND
 
 
+def warmup(messages: list[dict] | None = None, tools: list[dict] | None = None) -> bool:
+    """Preload Ollama with the same model, context and residency as chat calls."""
+    if LLM_BACKEND != "ollama":
+        return False
+    _load_backend().warmup(messages, tools)
+    return True
+
+
 # ──------------------------- Backend : Ollama (current — Mac M-series) ──-------------------------
 
+
 class _OllamaBackend:
-    def __init__(self):
+    def __init__(self) -> None:
         import ollama
+
         self._ollama = ollama
+        self._thinking_options: ThinkingOptions = (
+            {} if LLM_THINK is None else {"think": LLM_THINK}
+        )
+
+    def warmup(self, messages=None, tools=None) -> None:
+        # Bound startup waiting and let SDK errors propagate to the startup handler.
+        client = self._ollama.Client(timeout=60)
+        if messages:
+            # Evaluate the actual stable prefix and tool schemas before accepting requests.
+            # Discard the single generated token and any tool calls without executing them.
+            client.chat(
+                model=LLM_MODEL,
+                messages=messages,
+                tools=tools,
+                stream=False,
+                keep_alive=LLM_KEEP_ALIVE,
+                options={"num_ctx": LLM_CTX, "num_predict": 1, "temperature": 0},
+                **self._thinking_options,
+            )
+            return
+        client.generate(
+            model=LLM_MODEL,
+            prompt="",
+            stream=False,
+            keep_alive=LLM_KEEP_ALIVE,
+            options={"num_ctx": LLM_CTX},
+            **self._thinking_options,
+        )
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None) -> dict:
         kwargs = {
-            "model":    LLM_MODEL,
+            "model": LLM_MODEL,
             "messages": messages,
-            "options":  {
-                "temperature":    LLM_TEMPERATURE,
-                "top_p":          LLM_TOP_P,
+            "keep_alive": LLM_KEEP_ALIVE,
+            **self._thinking_options,
+            "options": {
+                "temperature": LLM_TEMPERATURE,
+                "top_p": LLM_TOP_P,
                 "repeat_penalty": LLM_REPEAT_PENALTY,
-                "num_ctx":        LLM_CTX,
-                "num_predict":    LLM_NUM_PREDICT,   # limite la verbosité
-                "stop":           [".\n", "\n\n"], # stop dès fin de phrase naturelle
-            }
+                "num_ctx": LLM_CTX,
+                "num_predict": LLM_NUM_PREDICT,
+                "stop": [".\n", "\n\n"],
+            },
         }
         if tools:
             kwargs["tools"] = tools
@@ -142,25 +208,28 @@ class _OllamaBackend:
             tool_calls = resp.message.tool_calls
 
         return {
-            "content":    resp["message"]["content"] if not tool_calls else "",
+            "content": resp["message"]["content"] if not tool_calls else "",
             "tool_calls": tool_calls,
-            "raw":        resp,
+            "raw": resp,
         }
 
-    def chat_with_tool_result(self, messages: list[dict], tool_name: str, tool_result: str) -> str:
+    def chat_with_tool_result(
+        self, messages: list[dict], tool_name: str, tool_result: str
+    ) -> str:
         """Second call after tool execution — natural reformulation."""
-        import ollama
-        resp = ollama.chat(
+        resp = self._ollama.chat(
             model=LLM_MODEL,
             messages=messages,
+            keep_alive=LLM_KEEP_ALIVE,
+            **self._thinking_options,
             options={
-                "temperature":    LLM_TEMPERATURE,
-                "top_p":          LLM_TOP_P,
+                "temperature": LLM_TEMPERATURE,
+                "top_p": LLM_TOP_P,
                 "repeat_penalty": LLM_REPEAT_PENALTY,
-                "num_ctx":        LLM_CTX,
-                "num_predict":    LLM_NUM_PREDICT,
-                "stop":           [".\n", "\n\n"],
-            }
+                "num_ctx": LLM_CTX,
+                "num_predict": LLM_NUM_PREDICT,
+                "stop": [".\n", "\n\n"],
+            },
         )
         return resp["message"]["content"].strip()
 
@@ -178,12 +247,16 @@ class _OllamaBackend:
 #   Phi-3-mini-4k-instruct-q4.gguf   (~2.3 Go) — très bon en français
 #   mistral-7b-instruct-v0.3.Q4_K_M  (~4.1 Go) — si tu veux rester sur Mistral
 
+
 class _LlamaCppBackend:
     def __init__(self):
         from llama_cpp import Llama
-        n_ctx      = int(os.getenv("LLM_CTX",     "4096"))  # context size
-        n_gpu_layers = int(os.getenv("LLM_GPU_LAYERS", "0")) # layers on NPU/GPU (0=CPU only)
-        self._llm  = Llama(
+
+        n_ctx = int(os.getenv("LLM_CTX", "4096"))  # context size
+        n_gpu_layers = int(
+            os.getenv("LLM_GPU_LAYERS", "0")
+        )  # layers on NPU/GPU (0=CPU only)
+        self._llm = Llama(
             model_path=LLM_MODEL,
             n_ctx=n_ctx,
             n_gpu_layers=n_gpu_layers,
@@ -200,15 +273,17 @@ class _LlamaCppBackend:
         choice = resp["choices"][0]["message"]
 
         tool_calls = choice.get("tool_calls") or None
-        content    = choice.get("content") or ""
+        content = choice.get("content") or ""
 
         return {
-            "content":    content.strip(),
+            "content": content.strip(),
             "tool_calls": tool_calls,
-            "raw":        resp,
+            "raw": resp,
         }
 
-    def chat_with_tool_result(self, messages: list[dict], tool_name: str, tool_result: str) -> str:
+    def chat_with_tool_result(
+        self, messages: list[dict], tool_name: str, tool_result: str
+    ) -> str:
         resp = self._llm.create_chat_completion(messages=messages, max_tokens=512)
         return resp["choices"][0]["message"].get("content", "").strip()
 
@@ -220,30 +295,36 @@ class _LlamaCppBackend:
 #   LLM_MODEL=gpt-4o-mini
 #   OPENAI_API_KEY=sk-...
 
+
 class _OpenAIBackend:
     def __init__(self):
         from openai import OpenAI
+
         self._client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None) -> dict:
         kwargs = {"model": LLM_MODEL, "messages": messages, "max_tokens": 512}
         if tools:
             # OpenAI expects a slightly different format
-            kwargs["tools"] = [{"type": "function", "function": t["function"]} for t in tools]
+            kwargs["tools"] = [
+                {"type": "function", "function": t["function"]} for t in tools
+            ]
 
         resp = self._client.chat.completions.create(**kwargs)
         choice = resp.choices[0].message
 
         tool_calls = choice.tool_calls or None
-        content    = choice.content or ""
+        content = choice.content or ""
 
         return {
-            "content":    content.strip(),
+            "content": content.strip(),
             "tool_calls": tool_calls,
-            "raw":        resp,
+            "raw": resp,
         }
 
-    def chat_with_tool_result(self, messages: list[dict], tool_name: str, tool_result: str) -> str:
+    def chat_with_tool_result(
+        self, messages: list[dict], tool_name: str, tool_result: str
+    ) -> str:
         resp = self._client.chat.completions.create(
             model=LLM_MODEL, messages=messages, max_tokens=512
         )

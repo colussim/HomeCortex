@@ -1,0 +1,72 @@
+[
+  {
+    "id": "dark",
+    "name": "Sombre",
+    "description": "Obsidian Aurora, la charte sombre d’origine.",
+    "colorMode": "dark",
+    "fonts": "Inter + Instrument Serif",
+    "swatches": [
+      "#090B0F",
+      "#12161D",
+      "#73F7C2",
+      "#8C6BFF",
+      "#F2B84B"
+    ]
+  },
+  {
+    "id": "lagon-electrique",
+    "name": "Lagon électrique",
+    "description": "Pétrole, citron vert et bleu glacé.",
+    "colorMode": "light",
+    "fonts": "Space Grotesk + Manrope",
+    "swatches": [
+      "#123F4B",
+      "#145D70",
+      "#D9EE62",
+      "#D5E8F5",
+      "#EEA579"
+    ]
+  },
+  {
+    "id": "cerise-orbitale",
+    "name": "Cerise orbitale",
+    "description": "Framboise, aubergine et pervenche.",
+    "colorMode": "light",
+    "fonts": "Bricolage Grotesque + Manrope",
+    "swatches": [
+      "#B62C63",
+      "#F8DFE9",
+      "#CDD8FA",
+      "#F5AD5D",
+      "#40244C"
+    ]
+  },
+  {
+    "id": "bleu-solaire",
+    "name": "Bleu solaire",
+    "description": "Bleu encre, jaune mangue et rose léger.",
+    "colorMode": "light",
+    "fonts": "Manrope",
+    "swatches": [
+      "#233253",
+      "#3459C6",
+      "#F5C861",
+      "#DEE7FC",
+      "#F7DDE2"
+    ]
+  },
+  {
+    "id": "cobalt-editorial",
+    "name": "Cobalt éditorial",
+    "description": "Bleu nuit, cobalt et blanc éditorial, inspirés du site Sonar.",
+    "colorMode": "dark",
+    "fonts": "Georgia + Manrope",
+    "swatches": [
+      "#071523",
+      "#126ED3",
+      "#80ABFF",
+      "#E9EBF0",
+      "#152B42"
+    ]
+  }
+]

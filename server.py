@@ -3,19 +3,46 @@ Kira Voice Assistant — Main FastAPI server.
 Handles audio transcription, LLM routing, Home Assistant control and TTS synthesis.
 """
 
-import os
-import uvicorn
-import json
-import requests
+import atexit
 import importlib
+import json
+import logging
+import os
+import secrets
+import sqlite3
+import subprocess
 from collections import deque
-from fastapi import FastAPI, Request, HTTPException
-from fastapi.responses import Response
-from backends import tts as tts_backend
-from dotenv import load_dotenv
+from collections.abc import Callable
+from contextlib import asynccontextmanager
 from datetime import datetime
+from types import ModuleType
+from typing import Any
 
-from backends import stt, llm, memory
+import requests
+import uvicorn
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import Response
+from httpx import HTTPError
+from ollama import ResponseError
+
+from backends import llm, memory, stt
+from backends import tts as tts_backend
+from services.conversation_context import ConversationContext
+from services.conversation_memory import ConversationMemory
+from services.diagnostics import report_failure
+from services.explicit_memory import ExplicitMemoryCapacityError, MemoryCommands
+from services.home_assistant_tls import request_options as ha_request_options
+from services.home_command_routing import HomeCommandRouting
+from services.inference_progress import notify_inference_started
+from services.request_scheduler import (
+    ExecutionSettings,
+    RequestBusy,
+    RequestScheduler,
+    SerialWorker,
+)
+from services.stage_timing import observation, record_model, timed
+from transport.inference_response import inference_response
 
 # ------------------------- Centralized YAML configuration ------------------------- 
 # Loaded before all everything else — provides KIRA, LANG, PERSONAS, PHONETIC, ROOM_GROUPS
@@ -29,19 +56,39 @@ except ImportError as _ce:
         "❌ Check that the file exists and that all dependencies are installed."
     ) from _ce
 
+HOME_COMMAND_ROUTING = HomeCommandRouting.from_resources(
+    LANG._d, PERSONAS.assistant_variants
+)
+
+# Persistent state must be available before context construction and warm-up.
+memory.init()
+atexit.register(memory.close)
+
+EXECUTION_SETTINGS = ExecutionSettings.load()
+REQUEST_SCHEDULER = RequestScheduler(EXECUTION_SETTINGS)
+SPEECH_WORKER = SerialWorker("homecortex-speech")
+TTS_WORKER = SerialWorker("homecortex-tts")
+LOCAL_LLM_WORKER = SerialWorker("homecortex-local-llm")
+atexit.register(SPEECH_WORKER.close)
+atexit.register(TTS_WORKER.close)
+atexit.register(LOCAL_LLM_WORKER.close)
+atexit.register(REQUEST_SCHEDULER.close)
+
 # ------------------------- Speaker identification -------------------------
 #  Enable/Disable from kira.yaml → speaker.enabled
+speaker_backend: ModuleType | None
 try:
-    from backends import speaker as speaker_backend
+    from backends import speaker as _speaker_module
+    speaker_backend = _speaker_module
     if KIRA.speaker_enabled:
-        speaker_backend.init()
+        SPEECH_WORKER.call(speaker_backend.init)
         print("✅ Speaker ID initialized")
     else:
         speaker_backend = None
         print("ℹ️  Speaker ID disabled (kira.yaml → speaker.enabled: false)")
-except Exception as _e:
+except (ImportError, OSError, RuntimeError, ValueError, TypeError, KeyError, sqlite3.Error, HTTPError, ResponseError, subprocess.SubprocessError) as _e:
     speaker_backend = None
-    print(f"⚠️  Speaker ID not available: {_e}")
+    report_failure("Optional inference operation failed", _e)
 
 # ──────────────────────────────────────────────
 # CONFIG LOADING AT STARTUP
@@ -135,7 +182,7 @@ def load_satellites_config(file_name="config/satellites.json") -> tuple[dict, li
                 "is_chat":  True,
                 "name":     client.get("name", "chat"),
             }
-            print(f"✅ chat client loaded: {client.get('name','?')} (token {tok[:8]}...)")
+            print("Chat client configuration loaded")
 
     sat_count = len([v for v in table.values() if not v.get("is_chat")])
     print(f"✅ {sat_count} satellite(s) loaded: {[v['room'] for v in table.values() if not v.get('is_chat')]}")
@@ -152,7 +199,7 @@ try:
     from services.ha_entities_loader import get_entity_id_map as _get_map
     HA_ENTITY_ID_MAP = _get_map()
     print(f"✅ {len(HA_ENTITY_ID_MAP)} entity_id mapped")
-except Exception as _e:
+except (ImportError, OSError, ValueError, TypeError, KeyError, RuntimeError, requests.RequestException) as _e:
     HA_ENTITY_ID_MAP = {}
     print(f"⚠️  entity_id_map : {_e}")
 
@@ -161,7 +208,7 @@ try:
     from services.ha_entities_loader import get_alias_map as _get_alias_map
     HA_ALIAS_MAP = _get_alias_map()
     print(f"✅ {len(HA_ALIAS_MAP)} alias loaded")
-except Exception as _e:
+except (ImportError, OSError, ValueError, TypeError, KeyError, RuntimeError, requests.RequestException) as _e:
     HA_ALIAS_MAP = {}
     print(f"⚠️  alias_map : {_e}")
 
@@ -169,7 +216,7 @@ except Exception as _e:
 try:
     from services.ha_entities_loader import get_room_entity_map as _get_room_map
     HA_ROOM_ENTITY_MAP = _get_room_map()
-except Exception as _e:
+except (ImportError, OSError, ValueError, TypeError, KeyError, RuntimeError, requests.RequestException) as _e:
     HA_ROOM_ENTITY_MAP = {}
     print(f"⚠️  room_entity_map : {_e}")
 
@@ -188,9 +235,9 @@ print(f"✅ {len(ROOM_LIGHT_GROUPS)} room light group(s) configured")
 # Proactive scheduler from kira.yaml → proactive.enabled
 if KIRA.proactive_enabled:
     try:
-        from services.proactive import start_scheduler as _start_scheduler
+        _start_scheduler = importlib.import_module("services.proactive").start_scheduler
         _proactive_scheduler = _start_scheduler(SATELLITES_TABLE)
-    except Exception as _e:
+    except (ImportError, OSError, ValueError, TypeError, KeyError, RuntimeError, requests.RequestException) as _e:
         print(f"⚠️  Proactive scheduler not started: {_e}")
 else:
     print("ℹ️  Proactive announcements disabled (kira.yaml → proactive.enabled: false)")
@@ -207,7 +254,7 @@ if HA_ENTITIES:
     ]
     # Also include aliases (short terms like "petit salon", "chambre un")
     alias_terms = [
-        k for k in HA_ALIAS_MAP.keys()
+        k for k in HA_ALIAS_MAP
         if not any(name in k for name in FAMILY_NAMES)
         and len(k) > 2
     ] if HA_ALIAS_MAP else []
@@ -223,20 +270,19 @@ if HA_ENTITIES:
 MEMORY_SIZE = 10   # Number of turns retained (user + assistant)
 
 def get_memory(satellite_id: int) -> deque:
-    if satellite_id not in CONVERSATION_MEMORY:
-        CONVERSATION_MEMORY[satellite_id] = deque(maxlen=MEMORY_SIZE * 2)
-    return CONVERSATION_MEMORY[satellite_id]
+    return CONVERSATION_MEMORY.get(satellite_id)
+
 
 def push_memory(satellite_id: int, role: str, content: str):
-    mem = get_memory(satellite_id)
-    mem.append({"role": role, "content": content})
+    CONVERSATION_MEMORY.append(satellite_id, role, content)
 
-CONVERSATION_MEMORY: dict[int, deque] = {}
+
+CONVERSATION_MEMORY = ConversationMemory(memory, max_turns=MEMORY_SIZE)
 
 # ──────────────────────────────────────────────
 # DYNAMIC SERVICES (tools)
 # ──────────────────────────────────────────────
-SERVICES_DYNAMIQUES = {}
+SERVICES_DYNAMIQUES: dict[str, Callable[..., Any]] = {}
 
 def charger_capacites():
     """
@@ -273,7 +319,7 @@ def charger_capacites():
             SERVICES_DYNAMIQUES[name] = module.run
             tools_ollama.append(tool_def)
             print(f"✅ Loaded capacity: {name}")
-        except Exception as e:
+        except (ImportError, OSError, RuntimeError, ValueError, TypeError, KeyError, sqlite3.Error, HTTPError, ResponseError, subprocess.SubprocessError) as e:
             raise RuntimeError(
                 f"Failed to load service '{name}'"
             ) from e
@@ -297,61 +343,69 @@ HA_URL    = os.getenv("HA_URL")
 # Functional parameters from kira.yaml
 USE_LLM = 1 if KIRA.llm_enabled else 0
 
-# Keep the LLM model loaded in memory — avoids +4s cold start
-if USE_LLM == 1:
-    try:
-        import requests as _req
-        _llm_model = os.getenv("LLM_MODEL", "qwen2.5:3b")
-        _req.post("http://localhost:11434/api/generate",
-                  json={"model": _llm_model, "keep_alive": -1, "prompt": ""},
-                  timeout=5)
-        print(f"✅ Ollama keep_alive activated: {_llm_model}")
-    except Exception as _e:
-        print(f"⚠️  Ollama keep_alive : {_e}")
+# Warm-up runs after the shared conversation prefix and tool schemas are available.
 
 # Name variants from kira.yaml → personas.assistant_variants
 MOTS_KIRA = PERSONAS.assistant_variants
 
-app = FastAPI()
+@timed("llm")
+def _chat_llm(messages, tools=None):
+    notify_inference_started()
+    if llm.backend_name() == "ollama":
+        result = llm.chat(messages, tools=tools)
+    else:
+        result = LOCAL_LLM_WORKER.call(llm.chat, messages, tools=tools)
+    record_model(result.get("raw", {}))
+    return result
+
+
+async def _dispatch(identity, operation, *args, **kwargs):
+    try:
+        return await REQUEST_SCHEDULER.run(identity, operation, *args, **kwargs)
+    except RequestBusy as error:
+        raise HTTPException(status_code=503, detail="Service temporarily busy", headers={"Retry-After": "1"}) from error
+
+
+@asynccontextmanager
+async def _lifespan(_app):
+    try:
+        yield
+    finally:
+        await REQUEST_SCHEDULER.aclose()
+        LOCAL_LLM_WORKER.close()
+        TTS_WORKER.close()
+        SPEECH_WORKER.close()
+        memory.close()
+
+
+app = FastAPI(lifespan=_lifespan)
+
+
+@app.middleware("http")
+async def measure_processing_stages(request: Request, call_next):
+    if request.url.path not in {"/transcribe", "/chat", "/tts"}:
+        return await call_next(request)
+    with observation() as timings:
+        response = await call_next(request)
+    response.headers["Server-Timing"] = timings.header()
+    return response
 
 # ──────────────────────────────────────────────
 # SATELLITE AUTHENTICATION
 # ──────────────────────────────────────────────
 
 def authenticate_satellite(request: Request) -> dict | None:
-    """
-    Check X-Token in the headers.
-    Returns the satellite dict {id, room, location} if known, None otherwise.
-
-    Modes :
-      - satellites.json configured → lookup in SATELLITES_TABLE
-      - satellites.json absent    → fallback global token KIRA_API_TOKEN (unknown room)
-    """
+    """Keep the legacy fallback closed when no administrator credential is configured."""
     token = request.headers.get("X-Token", "")
-
-    # Diagnostic: logs the first 8 characters of the received token (never the complete token)
-    token_preview = token[:8] + "..." if len(token) > 8 else f"[empty:{len(token)} chars]"
-
-    # ── Case 1: satellites.json loaded ──
     if SATELLITES_TABLE:
-        sat = SATELLITES_TABLE.get(token)
-        if sat:
-            return sat
-        # Unknown token → detailed log for diagnostics
-        known_previews = [t[:8] + "..." for t in SATELLITES_TABLE.keys()]
-        print(f"⚠️  Unknown token: received={token_preview} | known={known_previews}")
-        print(f"   Received token length: {len(token)} chars")
-        print(f"   X-Token header present: {'X-Token' in request.headers}")
-        print(f"   All headers: {dict(request.headers)}")
-        return None
-
-    # ── Case 2: no satellites.json → fallback to old behavior ──
-    print(f"⚠️  SATELLITES_TABLE empty — fallback global token")
-    if token == API_TOKEN:
-        print(f"   Global token accepted → room=unknown")
+        satellite = SATELLITES_TABLE.get(token)
+        if satellite is not None:
+            return satellite
+    elif API_TOKEN and secrets.compare_digest(token.encode("utf-8"), API_TOKEN.encode("utf-8")):
         return {"id": 0, "room": "unknown", "location": "unknown"}
-
-    print(f"   Global token rejected: received={token_preview}")
+    logging.getLogger(__name__).warning(
+        "Satellite authentication rejected", extra={"event": "satellite_authentication"}
+    )
     return None
 
 # ──────────────────────────────────────────────
@@ -365,21 +419,10 @@ WHISPER_PHONETIC_FIXES = PHONETIC.corrections
 
 
 def normalize_for_ha(text: str, room: str = "") -> str:
-    """
-    Normalizes the text transcribed by Whisper to maximize the chances
-    that HA finds the correct entity.
+    """Apply room defaults only when no explicit device name was spoken."""
+    if HOME_COMMAND_ROUTING.is_command(text) and not HOME_COMMAND_ROUTING.is_generic_command(text):
+        return text
 
-    Applied corrections:
-    1. Contextual resolution by room: "allume lampe" + room="entrée"
-       → "allume, Lampe Entrée" (without needing to specify the room)
-    2. Fuzzy-match on HA_ENTITIES: corrects plurals and Whisper errors
-    3. Phonetic corrections (Loire→LoRa, etc.)
-
-    Examples:
-      "allume lampe" (room=entrée)  → "allume, Lampe Entrée"
-      "éteins, lampes petit salon"  → "éteins, Lampe Petit Salon"
-      "allume lampe salon"          → "allume Lampe Salon"
-    """
     if not HA_ENTITIES:
         return text   # No entities loaded → send as is
 
@@ -397,12 +440,6 @@ def normalize_for_ha(text: str, room: str = "") -> str:
         # Look for the alias in the map
         if entity_lower in HA_ALIAS_MAP:
             entity_id = HA_ALIAS_MAP[entity_lower]
-            # Retrieve the friendly_name from entity_id for HA /conversation/process
-            friendly = next(
-                (k for k, v in HA_ALIAS_MAP.items() if v == entity_id
-                 and k == entity_lower),
-                entity_part
-            )
             print(f"  HA alias : '{entity_part}' → {entity_id}")
             # Send action + original alias — HA Assist understands aliases
             return f"{action}, {entity_part}" if len(parts) > 1 else text
@@ -445,7 +482,6 @@ def normalize_for_ha(text: str, room: str = "") -> str:
             # Only one matching entity → certain match
             matched_name = candidates[0]["name"]
             # Extract the action verb
-            import re as _re2
             verb = text.strip().split()[0] if text.strip() else ""
             print(f"  HA room resolve [{room}] : '{text}' -> '{verb}, {matched_name}'")
             return f"{verb}, {matched_name}"
@@ -525,6 +561,43 @@ def normalize_for_ha(text: str, room: str = "") -> str:
     return text
 
 
+def _control_room_lights(text: str) -> dict | None:
+    command = HOME_COMMAND_ROUTING.room_light_command(text, ROOM_LIGHT_GROUPS)
+    if command is None:
+        return None
+    service, room = command
+    entity_ids = ROOM_LIGHT_GROUPS[room]
+    import re
+
+    if not isinstance(entity_ids, (list, tuple)) or not entity_ids or any(
+        not isinstance(entity_id, str)
+        or re.fullmatch(r"(?:light|switch)\.[a-z0-9_]+", entity_id) is None
+        for entity_id in entity_ids
+    ):
+        return {"success": False, "speech": HOME_COMMAND_ROUTING.action_failed_reply}
+    success = True
+    for entity_id in dict.fromkeys(entity_ids):
+        domain = entity_id.split(".")[0]
+        service_url = f"{HA_URL}/services/{domain}/{service}"
+        try:
+            with requests.post(
+                service_url,
+                headers={"Authorization": f"Bearer {HA_TOKEN}", "Content-Type": "application/json"},
+                json={"entity_id": entity_id}, timeout=3,
+                **ha_request_options(service_url, KIRA.ha_ca_bundle),
+            ) as response:
+                if response.status_code not in (200, 201):
+                    success = False
+        except requests.RequestException:
+            logging.getLogger(__name__).warning("Room light command request failed")
+            success = False
+    return {
+        "success": success,
+        "speech": HOME_COMMAND_ROUTING.action_completed_reply if success
+        else HOME_COMMAND_ROUTING.action_failed_reply,
+    }
+
+
 def ask_home_assistant(text: str, room: str) -> dict:
     """
     Send the command to HA while preserving the case and Whisper syntax.
@@ -538,6 +611,30 @@ def ask_home_assistant(text: str, room: str) -> dict:
 
     url     = f"{HA_URL}/conversation/process"
     headers = {"Authorization": f"Bearer {HA_TOKEN}", "Content-Type": "application/json"}
+
+    group_result = _control_room_lights(text)
+    if group_result is not None:
+        return group_result
+
+    named_command = HOME_COMMAND_ROUTING.named_light_command(text, HA_ALIAS_MAP)
+    if named_command is not None:
+        service, entity_id = named_command
+        service_url = f"{HA_URL}/services/light/{service}"
+        try:
+            with requests.post(
+                service_url, headers=headers,
+                json={"entity_id": entity_id}, timeout=3,
+                **ha_request_options(service_url, KIRA.ha_ca_bundle),
+            ) as response:
+                success = response.status_code in (200, 201)
+        except requests.RequestException:
+            logging.getLogger(__name__).warning("Named light command request failed")
+            success = False
+        return {
+            "success": success,
+            "speech": HOME_COMMAND_ROUTING.action_completed_reply if success
+            else HOME_COMMAND_ROUTING.action_failed_reply,
+        }
 
     import re
 
@@ -553,77 +650,10 @@ def ask_home_assistant(text: str, room: str) -> dict:
     text_for_ha = _re_clean.sub(',  *,', ',', text_for_ha).strip()
     text_for_ha = text_for_ha.rstrip('.,') + ''  # keep punctuation clean
 
-    # ──-------------------------Group command detection (entire room) ──-------------------------
-    # "turn on living room" → turn on all lights in living room
-    # Build the room → entity_ids map from HA_ALIAS_MAP
-    # Exclude network/POE/switch infrastructure entities from group control
-    EXCLUDED_ENTITY_PREFIXES = [
-        "switch.switch", "switch.poe", "switch.port",
-        "switch.router", "switch.hub", "switch.nas",
-    ]
-    # Keywords to exclude — cameras, sensors, alarms that are not lights
-    EXCLUDED_KEYWORDS = [
-        "camera", "sensor", "motion", "door", "window",
-        "alarm", "siren", "buzzer", "temperature", "lora",
-        "humidity", "co2", "presence", "smoke",
-    ]
-
-    group_triggers = {}
-    if HA_ALIAS_MAP and HA_ROOM_ENTITY_MAP:
-        for room_name, entities in HA_ROOM_ENTITY_MAP.items():
-            light_ids = [
-                e["entity_id"] for e in entities
-                if e["domain"] in ("light", "switch")
-                and not any(e["entity_id"].startswith(p) for p in EXCLUDED_ENTITY_PREFIXES)
-                and not any(kw in e["entity_id"].lower() for kw in EXCLUDED_KEYWORDS)
-            ]
-            if len(light_ids) > 1:
-                group_triggers[room_name] = light_ids
-
-    # Check if the command targets an entire room
-    ha_verbs = ["allume", "éteins", "active", "désactive", "coupe"]
-    text_lower = text_for_ha.lower()
-    action_verb = next((v for v in ha_verbs if v in text_lower), None)
-
-    if action_verb and group_triggers:
-        # If a specific alias exists (e.g., "lampe salon") → do not use the group
-        alias_match = any(
-            alias in text_lower and len(alias) > 3
-            for alias in HA_ALIAS_MAP.keys()
-        ) if HA_ALIAS_MAP else False
-
-        if not alias_match:
-            for room_name, entity_ids in group_triggers.items():
-                if room_name in text_lower:
-                    print(f"  HA groupe [{room_name}] : {action_verb} {len(entity_ids)} lampe(s)")
-                    service = "turn_on" if action_verb in ("allume", "active") else "turn_off"
-                    results = []
-                    for eid in entity_ids:
-                        domain = eid.split(".")[0]
-                        try:
-                            r_group = requests.post(
-                                f"{HA_URL.rstrip('/api')}/api/services/{domain}/{service}",
-                                headers={"Authorization": f"Bearer {HA_TOKEN}",
-                                         "Content-Type": "application/json"},
-                                json={"entity_id": eid},
-                                timeout=5
-                            )
-                            results.append(r_group.status_code == 200)
-                        except Exception as _e:
-                            print(f"  HA groupe erreur {eid}: {_e}")
-                            results.append(False)
-                    action_fr = "allumées" if service == "turn_on" else "éteintes"
-                    count_ok  = sum(results)
-                    speech = (
-                        f"Les lumières de {room_name} sont {action_fr}."
-                        if count_ok == len(entity_ids)
-                        else f"{count_ok} lumière(s) sur {len(entity_ids)} {action_fr}."
-                    )
-                    print(f"  HA group résultat : {speech}")
-                    return {"success": True, "speech": speech}
     print(f"→ HA [{room}] : '{text_for_ha}'")
     try:
-        r = requests.post(url, headers=headers, json={"text": text_for_ha, "language": "fr"}, timeout=5)
+        r = requests.post(url, headers=headers, json={"text": text_for_ha, "language": "fr"},
+                          timeout=5, **ha_request_options(url, KIRA.ha_ca_bundle))
         if r.status_code != 200:
             print(f"DEBUG HA : Code {r.status_code} - {r.text}")
             return {"success": False, "speech": f"Erreur HA {r.status_code}"}
@@ -633,13 +663,15 @@ def ask_home_assistant(text: str, room: str) -> dict:
         if not success:
             print(f"DEBUG HA : response_type={response_obj.get('response_type')} | speech='{speech}'")
             # HA cannot resolve → try with "all" to target the group
-            if "plusieurs" in speech.lower() or "ambig" in speech.lower():
-                print(f"  HA ambiguity detected — retry with 'all'")
+            if HOME_COMMAND_ROUTING.is_generic_command(text) and (
+                "plusieurs" in speech.lower() or "ambig" in speech.lower()
+            ):
+                print("  HA ambiguity detected — retry with 'all'")
                 retry_text = text_for_ha.rsplit(',', 1)[0] + f', all lights {room}'
                 try:
                     r2 = requests.post(url, headers=headers,
                                        json={"text": retry_text, "language": "fr"},
-                                       timeout=5)
+                                       timeout=5, **ha_request_options(url, KIRA.ha_ca_bundle))
                     if r2.status_code == 200:
                         resp2 = r2.json().get("response", {})
                         speech2  = resp2.get("speech", {}).get("plain", {}).get("speech", speech)
@@ -647,10 +679,10 @@ def ask_home_assistant(text: str, room: str) -> dict:
                         if success2:
                             print(f"  HA retry OK : {retry_text}")
                             return {"success": True, "speech": speech2}
-                except Exception:
-                    pass
+                except (OSError, ValueError, TypeError, requests.RequestException) as error:
+                    logging.getLogger(__name__).warning("Home Assistant retry failed", extra={"error_type": type(error).__name__})
         return {"success": success, "speech": speech}
-    except Exception as e:
+    except (OSError, ValueError, TypeError, KeyError, requests.RequestException) as e:
         print(f"DEBUG HA : Connection error : {e}")
         return {"success": False, "speech": "The HA is not responding."}
 
@@ -658,9 +690,10 @@ def ask_home_assistant(text: str, room: str) -> dict:
 # TRANSCRIPTION
 # ──────────────────────────────────────────────
 
+@timed("whisper")
 def transcribe_audio(audio_data: bytes) -> str | None:
     """Transcribes audio via the configured STT backend. Returns None if only noise is present."""
-    return stt.transcribe(audio_data, initial_prompt=WHISPER_HINT)
+    return SPEECH_WORKER.call(stt.transcribe, audio_data, initial_prompt=WHISPER_HINT)
 
 # ──────────────────────────────────────────────
 # ROUTING + EXÉCUTION (One single call Ollama)
@@ -692,6 +725,69 @@ Use tools for HA commands and weather. Never comment on tool usage.
 """
 
 SYSTEM_PROMPT_SUFFIX = _load_suffix()
+
+CONVERSATION_CONTEXT = ConversationContext(
+    base_prompt=SYSTEM_PROMPT_FULL,
+    suffix_template=SYSTEM_PROMPT_SUFFIX,
+    speaker_template=LANG.speaker_context,
+    language_name=LANG.language_name,
+    default_city=KIRA.weather_default_city,
+)
+
+
+def _warmup_inference():
+    """Prepare inference in this process before uvicorn accepts any requests."""
+    import time
+
+    from httpx import HTTPError
+    from ollama import ResponseError
+
+    operations = [("whisper", lambda: SPEECH_WORKER.call(stt.warmup, initial_prompt=WHISPER_HINT))]
+    if USE_LLM == 1:
+        operations.append(
+            (
+                "conversation",
+                lambda: llm.warmup(
+                    messages=CONVERSATION_CONTEXT.warmup_messages(
+                        date=datetime.now().strftime("%d/%m/%Y %H:%M"),
+                        memory_context=memory.build_memory_context(),
+                    ),
+                    tools=KIRA_TOOLS,
+                ),
+            )
+        )
+    logger = logging.getLogger("uvicorn.error")
+    for stage, operation in operations:
+        started = time.perf_counter()
+        try:
+            ready = operation()
+        except (
+            ImportError,
+            OSError,
+            RuntimeError,
+            ValueError,
+            TypeError,
+            HTTPError,
+            ResponseError,
+        ) as error:
+            logger.warning(
+                "Inference warm-up failed; first request will retry",
+                extra={
+                    "event": "inference_warmup",
+                    "stage": stage,
+                    "error_type": type(error).__name__,
+                },
+            )
+        else:
+            logger.info(
+                "Inference warm-up completed: %s, ready=%s, elapsed_ms=%.1f",
+                stage,
+                ready,
+                (time.perf_counter() - started) * 1000,
+            )
+
+
+_warmup_inference()
 
 def detect_expect_reply(reply: str) -> bool:
     """
@@ -725,8 +821,6 @@ def router_llm(user_text: str, satellite: dict) -> tuple[str, str, bool]:
     Returns (category, reply_content, expect_reply).
     """
     now      = datetime.now().strftime("%d/%m/%Y %H:%M")
-    room     = satellite["room"]
-    location = satellite.get("location", room)
     sat_id   = satellite["id"]
 
     known_reply = (
@@ -740,27 +834,15 @@ def router_llm(user_text: str, satellite: dict) -> tuple[str, str, bool]:
         memory.save_exchange(sat_id, user_text, known_reply)
         return "SPEECH", known_reply, False
 
-    # Speaker context from LANG (multilingual)
-    speaker_ctx = ""
-    if satellite.get("speaker"):
-        spk  = satellite["speaker"]
-        conf = satellite.get("speaker_confidence", 0)
-        speaker_ctx = LANG.speaker_context.format(name=spk, conf=f"{conf:.0%}")
+    messages = CONVERSATION_CONTEXT.messages(
+        user_text=user_text,
+        satellite=satellite,
+        history=list(get_memory(sat_id)),
+        memory_context=memory.build_memory_context(sat_id),
+        date=now,
+    )
 
-    system_msg = {
-        "role": "system",
-        "content": SYSTEM_PROMPT_FULL + memory.build_memory_context() + speaker_ctx +
-                   SYSTEM_PROMPT_SUFFIX.format(
-                       date=now, room=room, location=location,
-                       language_name=LANG.language_name,
-                       default_city=KIRA.weather_default_city,
-                   )
-    }
-
-    history  = list(get_memory(sat_id))
-    messages = [system_msg] + history + [{"role": "user", "content": user_text}]
-
-    response = llm.chat(messages, tools=KIRA_TOOLS)
+    response = _chat_llm(messages, tools=KIRA_TOOLS)
 
     # ── Case 1: LLM wants to use a tool ──
     if response.get("tool_calls"):
@@ -777,7 +859,7 @@ def router_llm(user_text: str, satellite: dict) -> tuple[str, str, bool]:
     if is_about_person or is_question:
         category = "SPEECH"
     else:
-        category = "HA" if any(kw in lower for kw in LANG.ha_action_verbs) else "SPEECH"
+        category = "HA" if HOME_COMMAND_ROUTING.is_command(user_text) else "SPEECH"
 
     if category == "HA":
         push_memory(sat_id, "user",      user_text)
@@ -787,8 +869,6 @@ def router_llm(user_text: str, satellite: dict) -> tuple[str, str, bool]:
     push_memory(sat_id, "user",      user_text)
     push_memory(sat_id, "assistant", reply)
     memory.save_exchange(sat_id, user_text, reply)
-    if memory.maybe_extract_fact(user_text):
-        memory.save_fact(reply, source="auto")
     return "SPEECH", reply, detect_expect_reply(reply)
 
 
@@ -826,7 +906,7 @@ def _execute_tools(response: dict, messages: list, sat_id: int) -> tuple[str, st
                 {"role": "assistant", "content": "", "tool_calls": response["tool_calls"]},
                 {"role": "tool",      "content": str(resultat), "name": func_name}
             ]
-            followup = llm.chat(followup_msgs)
+            followup = _chat_llm(followup_msgs)
             reply    = followup.get("content", "").strip()
 
         push_memory(sat_id, "user",      messages[-1]["content"])
@@ -866,18 +946,60 @@ def execute_category(category: str, user_text: str, satellite: dict) -> tuple[st
 
 @app.post("/transcribe")
 async def process_kira(request: Request):
-    # Auth satellite
     satellite = authenticate_satellite(request)
     if satellite is None:
         raise HTTPException(status_code=403, detail="Invalid satellite token")
+    audio_data = await request.body()
+    return await inference_response(
+        lambda: _dispatch(satellite["id"], _process_audio, audio_data, satellite),
+        enabled=request.headers.get("X-Kira-Progress") == "audio-v1",
+        language=LANG.language,
+    )
 
-    _src = "💬 Chat" if satellite.get("id") == -1 else f"📍 Satellite"
+
+def _explicit_memory_response(user_text: str, satellite: dict) -> dict | None:
+    commands = MemoryCommands(LANG._d, PERSONAS.assistant_variants)
+    command = commands.parse(user_text)
+    if command is None:
+        return None
+    identity = satellite["id"]
+    values = {}
+    try:
+        if command.operation == "remember":
+            memory.save_explicit_note(identity, command.content)
+            result = "saved"
+        elif command.operation == "replace":
+            changed = memory.replace_explicit_note(identity, command.content)
+            result = "replaced" if changed else "empty"
+        elif command.operation == "forget":
+            changed = memory.forget_explicit_note(identity)
+            result = "forgotten" if changed else "empty"
+        elif command.operation == "recall":
+            notes = memory.list_explicit_notes(identity)
+            result = "recalled" if notes else "empty"
+            values = {"items": "\n".join(notes[:5])} if notes else {}
+        else:
+            result = "invalid"
+    except ExplicitMemoryCapacityError:
+        result = "full"
+    except sqlite3.Error:
+        logging.getLogger(__name__).warning(
+            "Explicit memory operation failed", extra={"operation": command.operation},
+        )
+        result = "failed"
+    reply = commands.reply(result, **values)
+    response = _make_response(user_text, satellite["room"], reply, "no_action", "SPEECH", False)
+    response["memory_result"] = result
+    return response
+
+
+def _process_audio(audio_data: bytes, satellite: dict):
+    _src = "💬 Chat" if satellite.get("id") == -1 else "📍 Satellite"
     print(f"\n{_src} from : {satellite['room']} (id={satellite['id']})")
 
     import time as _time
     _t_start   = _time.time()
 
-    audio_data = await request.body()
     print(f"  ⏱ Audio received : {len(audio_data):,} bytes")
 
     try:
@@ -889,7 +1011,13 @@ async def process_kira(request: Request):
             print("STT : noise only, ignored.")
             return {"status": "ignored", "reason": "noise"}
 
-        print(f"🎤 [{satellite['room']}] {user_text}")
+        if HOME_COMMAND_ROUTING.is_wake_only(user_text):
+            return {"status": "ignored", "reason": "noise"}
+
+        explicit = _explicit_memory_response(user_text, satellite)
+        if explicit is not None:
+            return explicit
+        logging.getLogger(__name__).info("Voice transcription completed", extra={"characters": len(user_text)})
         memory.track_query(user_text, extra={"room": satellite.get("room", "")})
 
         category      = "SPEECH"
@@ -902,13 +1030,13 @@ async def process_kira(request: Request):
         _speaker_conf = 0.0
         if speaker_backend and KIRA.speaker_enabled:
             try:
-                _speaker_name, _speaker_conf = speaker_backend.identify(audio_data)
+                _speaker_name, _speaker_conf = SPEECH_WORKER.call(speaker_backend.identify, audio_data)
                 if _speaker_name:
                     print(f"  🎙️  Speaker : {_speaker_name} ({_speaker_conf:.0%})")
                 else:
                     print(f"  🎙️  Unknown speaker ({_speaker_conf:.0%})")
-            except Exception as _se:
-                print(f"  🎙️  Speaker error (ignored) : {_se}")
+            except (ImportError, OSError, RuntimeError, ValueError, TypeError, KeyError, sqlite3.Error, HTTPError, ResponseError, subprocess.SubprocessError) as _se:
+                report_failure("Optional inference operation failed", _se)
 
         # Enrich satellite with the first name for all bypasses and the LLM
         if _speaker_name:
@@ -924,15 +1052,15 @@ async def process_kira(request: Request):
 
         # Direct detection: known alias + question marker
         # Covers "I have mail?", "Is there a package?", "Mail?""
-        if not is_sensor_q and not is_state_q and HA_ALIAS_MAP:
-            if any(q in lower_pre for q in LANG.question_markers):
-                _lower_clean = LANG.normalize_text(lower_pre)
-                for _alias in sorted(HA_ALIAS_MAP.keys(), key=len, reverse=True):
-                    if (_alias in lower_pre or _alias in _lower_clean) and len(_alias) > 2:
-                        _eid = HA_ALIAS_MAP[_alias]
-                        if _eid.startswith(("sensor.", "binary_sensor.")):
-                            is_sensor_q = True
-                            break
+        if (not is_sensor_q and not is_state_q and HA_ALIAS_MAP
+                and any(q in lower_pre for q in LANG.question_markers)):
+            _lower_clean = LANG.normalize_text(lower_pre)
+            for _alias in sorted(HA_ALIAS_MAP.keys(), key=len, reverse=True):
+                if (_alias in lower_pre or _alias in _lower_clean) and len(_alias) > 2:
+                    _eid = HA_ALIAS_MAP[_alias]
+                    if _eid.startswith(("sensor.", "binary_sensor.")):
+                        is_sensor_q = True
+                        break
 
         if (is_sensor_q or is_state_q) and HA_ALIAS_MAP:
             _matched_eid   = None
@@ -940,7 +1068,6 @@ async def process_kira(request: Request):
             # Normalize before lookup:
             # 1. Synonyms: "lumière" → "lampe"
             # 2. Remove articles: "la lampe" → "lampe", "le volet" → "volet"
-            import re as _re_norm
             lower_normalized = LANG.normalize_text(lower_pre)
             lower_no_article = lower_normalized
 
@@ -949,9 +1076,7 @@ async def process_kira(request: Request):
                         or _alias in lower_normalized
                         or _alias in lower_no_article):
                     _eid = HA_ALIAS_MAP[_alias]
-                    if is_sensor_q and _eid.startswith(("sensor.", "binary_sensor.")):
-                        _matched_eid, _matched_alias = _eid, _alias; break
-                    elif is_state_q and not _eid.startswith("sensor."):
+                    if is_sensor_q and _eid.startswith(("sensor.", "binary_sensor.")) or is_state_q and not _eid.startswith("sensor."):
                         _matched_eid, _matched_alias = _eid, _alias; break
             if _matched_eid:
                 try:
@@ -981,7 +1106,7 @@ async def process_kira(request: Request):
                         "expect_reply":  expect_reply,
                         "tts_available": tts_available,
                     }
-                except Exception as _e:
+                except (OSError, ValueError, TypeError, KeyError, requests.RequestException) as _e:
                     print(f"  Bypass état erreur : {_e}")
 
         # ------------------------ Bypass time and date -------------------------
@@ -1031,60 +1156,27 @@ async def process_kira(request: Request):
                     "room": satellite["room"], "reply": _result,
                     "ha_ack": "no_action", "category": "SPEECH", "expect_reply": False,
                 }
-            except Exception as _e:
+            except (OSError, ValueError, TypeError, KeyError, requests.RequestException) as _e:
                 print(f"  Weather Bypass error : {_e}")
+
+        if HOME_COMMAND_ROUTING.needs_action(user_text, HA_ALIAS_MAP):
+            return _make_response(
+                user_text, satellite["room"], HOME_COMMAND_ROUTING.missing_action_reply,
+                "no_action", "SPEECH", False, satellite=satellite,
+            )
 
         # ------------------------- Pre-routing HA without LLM -------------------------
         # Direct detection by keywords BEFORE calling the LLM
         lower_pre    = user_text.lower()
 
-        # ------------------------- Room groups -------------------------
-        # "turn on bedroom 1" → control all lights in the room
-        _verbs_group = LANG.ha_action_verbs
-        _has_verb_g  = any(v in lower_pre for v in _verbs_group)
-        if _has_verb_g:
-            for _room_key, _eids in ROOM_LIGHT_GROUPS.items():
-                if _room_key in lower_pre:
-                    # Do not trigger if a specific light is mentioned
-                    _specific = ROOM_GROUPS.specific_keywords if hasattr(ROOM_GROUPS, "specific_keywords") else ["right", "left", "table", "outside", "panel"]
-                    if any(s in lower_pre for s in _specific):
-                        break
-                    _service = "turn_on" if any(v in lower_pre for v in ["turn on","activate"]) else "turn_off"
-                    import requests as _rg
-                    _headers_g = {"Authorization": f"Bearer {HA_TOKEN}", "Content-Type": "application/json"}
-                    _ok = 0
-                    for _eid in _eids:
-                        try:
-                            _r = _rg.post(f"{HA_URL}/services/{_eid.split('.')[0]}/{_service}",
-                                          headers=_headers_g, json={"entity_id": _eid}, timeout=3)
-                            if _r.status_code in (200, 201): _ok += 1
-                        except Exception: pass
-                    _msg_tpl = LANG.group_lights_on if _service == "turn_on" else LANG.group_lights_off
-                    _msg = personalize(_msg_tpl.format(room=_room_key), satellite)
-                    print(f"  ⚡ Groupe [{_room_key}] : {_ok}/{len(_eids)} {'on' if _service=='turn_on' else 'off'}")
-                    _sid = satellite["id"]
-                    push_memory(_sid, "user", user_text)
-                    push_memory(_sid, "assistant", _msg)
-                    memory.save_exchange(_sid, user_text, _msg)
-                    memory.track_query(user_text, extra={"room": satellite.get("room","")})
-                    print(f"  ⏱ TOTAL /transcribe : {_time.time()-_t_start:.2f}s")
-                    return {
-                        "status": "success", "heard": user_text,
-                        "room": satellite["room"], "reply": _msg,
-                        "ha_ack": "ok" if _ok > 0 else "error",
-                        "category": "SPEECH", "expect_reply": False,
-                        "tts_available": tts_backend.backend_name() != "none",
-                    }
-
         # Bypass HA: only explicit action VERBS
         # Only entity names (Living Room Lamp, Shutter...) go to LLM
         # because Whisper may have lost the verb at the beginning of the sentence
 
-        ha_verbs_pre = LANG.ha_action_verbs
         protected_pre = list(PERSONAS.family_names)
         is_person_pre   = any(n in lower_pre for n in protected_pre)
         is_question_pre = any(q in lower_pre for q in LANG.person_question_patterns)
-        has_verb_pre    = any(v in lower_pre for v in ha_verbs_pre)
+        has_verb_pre = HOME_COMMAND_ROUTING.is_command(user_text)
 
         # Do not trigger the HA bypass if it's a state question
         # Use precise patterns to avoid false positives
@@ -1094,11 +1186,11 @@ async def process_kira(request: Request):
 
         if (not is_person_pre and not is_question_pre
                 and has_verb_pre and not is_state_words):
-            print(f"  ⚡ Bypass LLM HA direct")
+            print("  ⚡ Bypass LLM HA direct")
             _t0 = _time.time()
             category = "HA"
             reply_content, ha_ack = execute_category("HA", user_text, satellite)
-            print(f"  ⏱ LLM total      : 0.00s → category=HA (bypass)")
+            print("  ⏱ LLM total      : 0.00s → category=HA (bypass)")
             print(f"  ⏱ execute_cat    : {_time.time()-_t0:.2f}s")
         elif USE_LLM == 1:
             try:
@@ -1107,8 +1199,8 @@ async def process_kira(request: Request):
                 # Speaker already identified before the bypasses — satellite enriched
                 category, reply_content, expect_reply = router_llm(user_text, satellite)
                 print(f"  ⏱ LLM total      : {_time.time()-_t0:.2f}s → category={category}")
-            except Exception as e:
-                print(f"LLM error : {e}")
+            except (ImportError, OSError, RuntimeError, ValueError, TypeError, KeyError, sqlite3.Error, HTTPError, ResponseError, subprocess.SubprocessError) as e:
+                report_failure("Optional inference operation failed", e)
                 category = "SPEECH"
 
         if not reply_content:
@@ -1120,7 +1212,7 @@ async def process_kira(request: Request):
         reply_content = personalize(reply_content, satellite)
 
         if expect_reply:
-            print(f"❓ expect_reply=True : Kira is waiting for a response")
+            print("❓ expect_reply=True : Kira is waiting for a response")
 
         print(f"  ⏱ TOTAL /transcribe : {_time.time()-_t_start:.2f}s")
 
@@ -1134,9 +1226,9 @@ async def process_kira(request: Request):
             "expect_reply": expect_reply,
         }
 
-    except Exception as e:
-        print(f"Erreur globale : {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+    except (ImportError, OSError, RuntimeError, ValueError, TypeError, KeyError, sqlite3.Error, HTTPError, ResponseError, subprocess.SubprocessError) as e:
+        logging.getLogger(__name__).warning("Voice processing failed", extra={"error_type": type(e).__name__})
+        raise HTTPException(status_code=500, detail='Voice processing failed') from e
 
 
 
@@ -1159,10 +1251,9 @@ async def list_satellites(request: Request):
 @app.delete("/memory/{satellite_id}")
 async def clear_memory(satellite_id: int, request: Request):
     """Clears the history of a satellite (admin)."""
-    if request.headers.get("X-Token") != API_TOKEN:
+    if not API_TOKEN or request.headers.get("X-Token") != API_TOKEN:
         raise HTTPException(status_code=403)
-    if satellite_id in CONVERSATION_MEMORY:
-        CONVERSATION_MEMORY[satellite_id].clear()
+    await _dispatch(satellite_id, CONVERSATION_MEMORY.clear, satellite_id)
     return {"status": "cleared", "satellite_id": satellite_id}
 
 @app.get("/debug-auth")
@@ -1170,12 +1261,12 @@ async def debug_auth(request: Request):
     """
     Diagnostic endpoint to check authentication without sending audio.
     Usage from the terminal:
-      curl -H "X-Token: YOUR_TOKEN" http://192.168.0.13:8000/debug-auth
+      curl -H "X-Token: ${KIRA_API_TOKEN}" "${HOMECORTEX_URL}/debug-auth"
     From the ESP32: GET /debug-auth with the same X-Token header as /transcribe.
 
     """
     token = request.headers.get("X-Token", "")
-    token_preview = token[:8] + "..." if len(token) > 8 else f"[empty]"
+    token_preview = token[:8] + "..." if len(token) > 8 else "[empty]"
 
     sat = authenticate_satellite(request)
 
@@ -1220,25 +1311,27 @@ async def synthesize_speech(request: Request):
     if not text:
         raise HTTPException(status_code=400, detail="Empty text")
 
-    print(f"🔊 TTS [{satellite['room']}] : {text[:80]}")
+    logging.getLogger(__name__).info("Speech synthesis requested", extra={"characters": len(text)})
     try:
-        wav_bytes = tts_backend.synthesize(text)
+        wav_bytes = await _dispatch(satellite["id"], TTS_WORKER.call, tts_backend.synthesize, text)
         return Response(
             content=wav_bytes,
             media_type="audio/wav",
             headers={"Content-Length": str(len(wav_bytes))},
         )
-    except Exception as e:
-        print(f"TTS error : {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except (ImportError, OSError, RuntimeError, ValueError, TypeError, KeyError, sqlite3.Error, HTTPError, ResponseError, subprocess.SubprocessError) as e:
+        logging.getLogger(__name__).warning("TTS processing failed", extra={"error_type": type(e).__name__})
+        raise HTTPException(status_code=500, detail='TTS processing failed') from e
 
 
 @app.delete("/tts/cache")
 async def clear_tts_cache(request: Request):
     """Clears the TTS cache — forces regeneration of all phrases."""
-    if request.headers.get("X-Token") != API_TOKEN:
+    if not API_TOKEN or request.headers.get("X-Token") != API_TOKEN:
         raise HTTPException(status_code=403)
-    tts_backend.cache_clear()
+    await _dispatch(("admin", "tts-cache"), TTS_WORKER.call, tts_backend.cache_clear)
     return {"status": "ok", "message": "TTS cache cleared"}
 
 
@@ -1254,7 +1347,7 @@ async def memory_stats(request: Request):
         {"intent": "light", "canonical": "light living room on", "count": 23}
       ]}
     """
-    if request.headers.get("X-Token") != API_TOKEN:
+    if not API_TOKEN or request.headers.get("X-Token") != API_TOKEN:
         raise HTTPException(status_code=403)
     return {
         "stats":         memory.get_stats(limit=20),
@@ -1266,16 +1359,16 @@ async def memory_stats(request: Request):
 @app.get("/memory/facts")
 async def list_facts(request: Request):
     """List all memorized facts (admin)."""
-    if request.headers.get("X-Token") != API_TOKEN:
+    if not API_TOKEN or request.headers.get("X-Token") != API_TOKEN:
         raise HTTPException(status_code=403)
-    return {"facts": memory.list_facts_with_ids()}
+    return {"facts": await _dispatch(("admin", "memory-facts"), memory.list_facts_with_ids)}
 
 @app.delete("/memory/facts/{fact_id}")
 async def delete_fact(fact_id: int, request: Request):
     """Delete a memorized fact (admin)."""
-    if request.headers.get("X-Token") != API_TOKEN:
+    if not API_TOKEN or request.headers.get("X-Token") != API_TOKEN:
         raise HTTPException(status_code=403)
-    memory.delete_fact(fact_id)
+    await _dispatch(("admin", "memory-facts"), memory.delete_fact, fact_id)
     return {"status": "deleted", "id": fact_id}
 
 
@@ -1289,7 +1382,7 @@ async def proactive_alert(request: Request):
       {
         "text":         "Good evening, do you want to turn on the lights?",
         "room":         "living room",   // target room (optional if satellite_ip provided)
-        "satellite_ip": "192.168.0.20"   // direct IP of the ESP32 (optional)
+        "satellite_ip": "192.0.2.20"   // direct IP of the ESP32 (optional)
       }
 
     Authentication: X-Token admin only.
@@ -1301,14 +1394,18 @@ async def proactive_alert(request: Request):
       3. The ESP32 plays the WAV via I2S without wake word
     """
     token = request.headers.get("X-Token", "")
-    if token != API_TOKEN:
+    if not API_TOKEN or not secrets.compare_digest(token, API_TOKEN):
         raise HTTPException(status_code=403, detail="Admin token required")
 
     try:
         body = await request.json()
-    except Exception:
+    except (OSError, ValueError, TypeError, KeyError, requests.RequestException):
         raise HTTPException(status_code=400, detail="Invalid JSON body")
 
+    if (not isinstance(body, dict) or not isinstance(body.get("text", ""), str)
+            or not isinstance(body.get("room", "unknown"), str)
+            or (body.get("satellite_ip") is not None and not isinstance(body["satellite_ip"], str))):
+        raise HTTPException(status_code=400, detail="Announcement text, room and address must be strings")
     text         = body.get("text", "").strip()
     room         = body.get("room", "unknown")
     satellite_ip = body.get("satellite_ip")
@@ -1316,13 +1413,14 @@ async def proactive_alert(request: Request):
     if not text:
         raise HTTPException(status_code=400, detail="Missing 'text' field")
 
-    print(f"📢 Proactive announcement [{room}] : {text[:60]}")
+    logging.getLogger(__name__).info("Announcement requested")
 
     # Generate the WAV
     try:
-        wav_bytes = tts_backend.synthesize(text)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"TTS error : {e}")
+        wav_bytes = await _dispatch(-3000, TTS_WORKER.call, tts_backend.synthesize, text)
+    except (ImportError, OSError, RuntimeError, ValueError, TypeError, KeyError, sqlite3.Error, HTTPError, ResponseError, subprocess.SubprocessError) as e:
+        report_failure("Speech synthesis failed", e)
+        raise HTTPException(status_code=500, detail="Speech synthesis failed") from None
 
     # Find the satellite IP if not provided
     if not satellite_ip:
@@ -1344,8 +1442,8 @@ async def proactive_alert(request: Request):
 
     # Send directly to the ESP32 via POST /play
     try:
-        import requests as req
-        r = req.post(
+        r = await _dispatch(
+            -3000, requests.post,
             f"http://{satellite_ip}/play",
             data=wav_bytes,
             headers={
@@ -1358,7 +1456,7 @@ async def proactive_alert(request: Request):
             print(f"⚠️  ESP32 [{satellite_ip}] HTTP {r.status_code}")
             return {"status": "warning", "esp32_code": r.status_code}
         return {"status": "ok", "room": room, "wav_bytes": len(wav_bytes)}
-    except Exception as e:
+    except (OSError, ValueError, TypeError, KeyError, requests.RequestException) as e:
         print(f"❌ ESP32 [{satellite_ip}] error : {e}")
         raise HTTPException(status_code=502, detail=f"ESP32 unreachable : {e}")
 
@@ -1380,11 +1478,11 @@ async def chat_text(request: Request):
     satellite = authenticate_satellite(request)
 
     if satellite is None:
-        if token == API_TOKEN:
+        if API_TOKEN and secrets.compare_digest(token.encode("utf-8"), API_TOKEN.encode("utf-8")):
             satellite = {"id": 0, "room": "chat", "location": "text interface", "is_chat": True}
         else:
             raise HTTPException(status_code=403,
-                detail="Invalid token — add the token in satellites.json -> chat_clients")
+                detail="Invalid token. Configure an authorized chat client")
 
     if satellite.get("is_chat"):
         print(f"💬 Chat connection [{satellite.get('name', 'chat')}] authenticated")
@@ -1392,12 +1490,17 @@ async def chat_text(request: Request):
     # ──------------------------- Parse body ──-------------------------
     try:
         body = await request.json()
-    except Exception:
+    except (OSError, ValueError, TypeError, KeyError, requests.RequestException):
         raise HTTPException(status_code=400, detail="Invalid JSON body")
 
+    if not isinstance(body, dict) or not isinstance(body.get("text", ""), str):
+        raise HTTPException(status_code=400, detail="Text must be a string")
     text = body.get("text", "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="Missing 'text' field")
+
+    if body.get("room") is not None and not isinstance(body["room"], str):
+        raise HTTPException(status_code=400, detail="Room must be a string")
 
     # Override room if specified in the body
     if body.get("room") and body["room"] not in ("", "chat"):
@@ -1405,20 +1508,21 @@ async def chat_text(request: Request):
         satellite["room"]     = body["room"]
         satellite["location"] = body["room"]
 
-    print(f"💬 Chat [{satellite['room']}] : {text}")
+    logging.getLogger(__name__).info("Chat turn received", extra={"characters": len(text)})
 
     # ──------------------------- Pipeline identical to /transcribe — without Whisper ──-------------------------
     # We reuse exactly process_kira by injecting user_text directly
     try:
-        result = await _run_pipeline(text, satellite)
+        result = await _dispatch(satellite["id"], _run_pipeline, text, satellite)
         return result
-    except Exception as e:
-        import traceback
-        print(f"Error /chat : {traceback.format_exc()}")
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except (ImportError, OSError, RuntimeError, ValueError, TypeError, KeyError, sqlite3.Error, HTTPError, ResponseError, subprocess.SubprocessError) as e:
+        logging.getLogger(__name__).warning("Chat processing failed", extra={"error_type": type(e).__name__})
+        raise HTTPException(status_code=500, detail='Chat processing failed') from e
 
 
-async def _run_pipeline(user_text: str, satellite: dict) -> dict:
+def _run_pipeline(user_text: str, satellite: dict) -> dict:
     """
     Common pipeline for /transcribe and /chat.
     Called after STT in /transcribe, directly in /chat.
@@ -1430,6 +1534,10 @@ async def _run_pipeline(user_text: str, satellite: dict) -> dict:
     sat_id = satellite["id"]
     room   = satellite["room"]
     lower  = user_text.lower()
+
+    explicit = _explicit_memory_response(user_text, satellite)
+    if explicit is not None:
+        return explicit
 
     memory.track_query(user_text, extra={"room": room})
 
@@ -1454,16 +1562,13 @@ async def _run_pipeline(user_text: str, satellite: dict) -> dict:
                     break
 
     if (is_sensor_q or is_state_q) and HA_ALIAS_MAP:
-        import re as _re_norm
         lower_normalized = LANG.normalize_text(lower)
         lower_no_article = lower_normalized
         _matched_eid = _matched_alias = None
         for _alias in sorted(HA_ALIAS_MAP.keys(), key=len, reverse=True):
             if _alias in lower or _alias in lower_normalized or _alias in lower_no_article:
                 _eid = HA_ALIAS_MAP[_alias]
-                if is_sensor_q and _eid.startswith(("sensor.", "binary_sensor.")):
-                    _matched_eid, _matched_alias = _eid, _alias; break
-                elif is_state_q and not _eid.startswith(("sensor.", "binary_sensor.")):
+                if is_sensor_q and _eid.startswith(("sensor.", "binary_sensor.")) or is_state_q and not _eid.startswith(("sensor.", "binary_sensor.")):
                     _matched_eid, _matched_alias = _eid, _alias; break
         if _matched_eid:
             try:
@@ -1475,7 +1580,7 @@ async def _run_pipeline(user_text: str, satellite: dict) -> dict:
                 memory.save_exchange(sat_id, user_text, _result)
                 print(f"  ⏱ /chat total : {_time.time()-_t_start:.2f}s")
                 return _make_response(user_text, room, _result, "no_action", "SPEECH", False, satellite=satellite)
-            except Exception as _e:
+            except (OSError, ValueError, TypeError, KeyError, requests.RequestException) as _e:
                 print(f"  ⚡ Bypass error state : {_e}")
 
 
@@ -1499,6 +1604,7 @@ async def _run_pipeline(user_text: str, satellite: dict) -> dict:
         print(f"  ⚡ Bypass time : {result}")
         push_memory(sat_id, "user", user_text)
         push_memory(sat_id, "assistant", result)
+        memory.save_exchange(sat_id, user_text, result)
         return _make_response(user_text, room, result, "no_action", "SPEECH", False, satellite=satellite)
 
     # ------------------------ Bypass : weather -------------------------
@@ -1513,21 +1619,27 @@ async def _run_pipeline(user_text: str, satellite: dict) -> dict:
             print(f"  ⚡ Bypass weather : {city}")
             push_memory(sat_id, "user", user_text)
             push_memory(sat_id, "assistant", result)
+            memory.save_exchange(sat_id, user_text, result)
             return _make_response(user_text, room, result, "no_action", "SPEECH", False, satellite=satellite)
-        except Exception as e:
+        except (OSError, ValueError, TypeError, KeyError, requests.RequestException) as e:
             print(f"  ⚡ Bypass weather error : {e}")
 
+    if HOME_COMMAND_ROUTING.needs_action(user_text, HA_ALIAS_MAP):
+        return _make_response(
+            user_text, room, HOME_COMMAND_ROUTING.missing_action_reply,
+            "no_action", "SPEECH", False, satellite=satellite,
+        )
+
     # ------------------------- Pré-routing HA sans LLM -------------------------
-    ha_verbs = LANG.ha_action_verbs
     protected = list(PERSONAS.family_names)
 
     import re as _re_state2
     is_state_phrase = bool(_re_state2.search(LANG.state_regex, lower))
     is_person   = any(n in lower for n in protected)
-    has_verb    = any(v in lower for v in ha_verbs)
+    has_verb = HOME_COMMAND_ROUTING.is_command(user_text)
 
     if has_verb and not is_person and not is_state_phrase:
-        print(f"  ⚡ Bypass LLM HA direct")
+        print("  ⚡ Bypass LLM HA direct")
         reply_content, ha_ack = execute_category("HA", user_text, satellite)
         print(f"  ⏱ /chat total : {_time.time()-_t_start:.2f}s → HA")
         return _make_response(user_text, room, reply_content, ha_ack, "HA", False)
@@ -1542,8 +1654,8 @@ async def _run_pipeline(user_text: str, satellite: dict) -> dict:
     if USE_LLM == 1:
         try:
             category, reply_content, expect_reply = router_llm(user_text, satellite)
-        except Exception as e:
-            print(f"  ⚡ Error LLM /chat : {e}")
+        except (ImportError, OSError, RuntimeError, ValueError, TypeError, KeyError, sqlite3.Error, HTTPError, ResponseError, subprocess.SubprocessError) as e:
+            report_failure("Optional inference operation failed", e)
 
     if not reply_content:
         reply_content, ha_ack = execute_category(category, user_text, satellite)
@@ -1553,7 +1665,7 @@ async def _run_pipeline(user_text: str, satellite: dict) -> dict:
 
 
 def _make_response(heard, room, reply, ha_ack, category, expect_reply,
-                   satellite: dict = None) -> dict:
+                   satellite: dict | None = None) -> dict:
     # Personalize with the first name if satellite provided and speaker identified
     if satellite:
         reply = personalize(reply, satellite)
@@ -1581,12 +1693,12 @@ async def enroll_speaker(request: Request):
 
     Examples:
       curl -X POST http://host:8000/enroll \
-           -H "X-Token: ADMIN_TOKEN" \
+           -H "X-Token: ${KIRA_API_TOKEN}" \
            -F "name=Emmanuel" \
            -F "audio=@sample_emmanuel.wav"
 
       curl -X POST http://host:8000/enroll \
-           -H "X-Token: ADMIN_TOKEN" \
+           -H "X-Token: ${KIRA_API_TOKEN}" \
            -H "Content-Type: application/json" \
            -d '{"name": "Emmanuel", "audio_b64": "<base64 wav>"}'
     """
@@ -1602,13 +1714,13 @@ async def enroll_speaker(request: Request):
 
     # Mode A : multipart form (WAV file)
     if "multipart" in content_type:
-        from fastapi import Form, UploadFile, File
+        from starlette.datastructures import UploadFile
         form = await request.form()
         name  = str(form.get("name", "")).strip()
         audio = form.get("audio")
         if not name:
             raise HTTPException(status_code=400, detail="Missing 'name' field")
-        if not audio:
+        if not isinstance(audio, UploadFile):
             raise HTTPException(status_code=400, detail="Missing 'audio' field")
         wav_bytes = await audio.read()
 
@@ -1629,7 +1741,7 @@ async def enroll_speaker(request: Request):
         raise HTTPException(status_code=400,
             detail="Audio too short — minimum 10 seconds recommended")
 
-    result = speaker_backend.enroll(name, wav_bytes)
+    result = SPEECH_WORKER.call(speaker_backend.enroll, name, wav_bytes)
     if result.get("status") == "error":
         raise HTTPException(status_code=500, detail=result.get("detail", "Enrollment failed"))
 
@@ -1646,7 +1758,7 @@ async def list_speakers(request: Request):
     if not speaker_backend:
         return {"profiles": [], "speaker_enabled": False}
     return {
-        "profiles": speaker_backend.list_profiles(),
+        "profiles": SPEECH_WORKER.call(speaker_backend.list_profiles),
         "speaker_enabled": KIRA.speaker_enabled,
     }
 
@@ -1659,7 +1771,7 @@ async def delete_speaker(name: str, request: Request):
         raise HTTPException(status_code=403, detail="Admin token required")
     if not speaker_backend:
         raise HTTPException(status_code=503)
-    ok = speaker_backend.delete_profile(name)
+    ok = SPEECH_WORKER.call(speaker_backend.delete_profile, name)
     if not ok:
         raise HTTPException(status_code=404, detail=f"Profile '{name}' not found")
     return {"status": "ok", "deleted": name}

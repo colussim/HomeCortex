@@ -1,0 +1,46 @@
+rules:
+  - id: web.no-dom-html
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Render text through React rather than assigning raw DOM markup.
+    metadata:
+      category: security
+      classification: dom-injection-alert
+    pattern-either:
+      - pattern: $ELEMENT.innerHTML = $VALUE
+      - pattern: $ELEMENT.outerHTML = $VALUE
+      - pattern: $ELEMENT.insertAdjacentHTML(...)
+      - pattern: document.write(...)
+  - id: web.no-react-raw-html
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Review raw React markup injection before rendering external content.
+    metadata:
+      category: security
+      classification: dom-injection-alert
+    pattern: <$ELEMENT ... dangerouslySetInnerHTML={$VALUE} ... />
+  - id: web.no-dynamic-code
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Do not execute external strings as application code.
+    metadata:
+      category: security
+      classification: code-execution-alert
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+  - id: web.no-browser-secret-storage
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Do not persist authentication secrets in browser storage.
+    metadata:
+      category: security
+      classification: credential-storage-alert
+    patterns:
+      - pattern: $STORAGE.setItem($KEY, $VALUE)
+      - metavariable-regex:
+          metavariable: $STORAGE
+          regex: (localStorage|sessionStorage|window.localStorage|window.sessionStorage)
+      - metavariable-regex:
+          metavariable: $KEY
+          regex: (?i).*(token|password|secret|credential).*

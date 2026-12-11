@@ -1,0 +1,180 @@
+{
+  "$schema": "https://design-tokens.github.io/community-group/format/",
+  "name": "Bleu solaire",
+  "version": "1.0.0",
+  "extends": "./design-tokens.json",
+  "theme": {
+    "id": "bleu-solaire",
+    "name": "Bleu solaire",
+    "description": "Bleu encre, jaune mangue et rose léger.",
+    "colorMode": "light",
+    "fonts": "Manrope",
+    "swatches": ["#233253", "#3459C6", "#F5C861", "#DEE7FC", "#F7DDE2"]
+  },
+  "tokens": {
+    "bg-canvas": {
+      "$type": "color",
+      "$value": "#F0F4FF"
+    },
+    "bg-elevated": {
+      "$type": "color",
+      "$value": "#E6EDFC"
+    },
+    "bg-overlay": {
+      "$type": "color",
+      "$value": "#23325366"
+    },
+    "bg-surface": {
+      "$type": "color",
+      "$value": "#FFFFFF"
+    },
+    "border": {
+      "$type": "color",
+      "$value": "#73819E"
+    },
+    "border-strong": {
+      "$type": "color",
+      "$value": "#5D6E92"
+    },
+    "border-subtle": {
+      "$type": "color",
+      "$value": "#D5DFF4"
+    },
+    "critical": {
+      "$type": "color",
+      "$value": "#AD354A"
+    },
+    "critical-muted": {
+      "$type": "color",
+      "$value": "#FCE7EC"
+    },
+    "diagram-dot": {
+      "$type": "color",
+      "$value": "#CFDAF1"
+    },
+    "flow-error": {
+      "$type": "color",
+      "$value": "#FCE7EC"
+    },
+    "flow-input": {
+      "$type": "color",
+      "$value": "#DEE7FC"
+    },
+    "flow-output": {
+      "$type": "color",
+      "$value": "#DEE7FC"
+    },
+    "flow-rule": {
+      "$type": "color",
+      "$value": "#F7DDE2"
+    },
+    "flow-transform": {
+      "$type": "color",
+      "$value": "#FFF0CF"
+    },
+    "font-editorial": {
+      "$type": "string",
+      "$value": "\"Manrope\", system-ui, sans-serif"
+    },
+    "font-ui": {
+      "$type": "string",
+      "$value": "\"Manrope\", system-ui, sans-serif"
+    },
+    "glow-mint": {
+      "$type": "string",
+      "$value": "0 0 0 3px #3459C626"
+    },
+    "glow-violet": {
+      "$type": "string",
+      "$value": "0 0 0 3px #62447726"
+    },
+    "mint": {
+      "$type": "color",
+      "$value": "#3459C6"
+    },
+    "mint-hover": {
+      "$type": "color",
+      "$value": "#2948A6"
+    },
+    "mint-muted": {
+      "$type": "color",
+      "$value": "#DEE7FC"
+    },
+    "selection-bg": {
+      "$type": "color",
+      "$value": "#F5C861"
+    },
+    "selection-border": {
+      "$type": "color",
+      "$value": "#9C7624"
+    },
+    "selection-marker": {
+      "$type": "color",
+      "$value": "#233253"
+    },
+    "selection-text": {
+      "$type": "color",
+      "$value": "#233253"
+    },
+    "shadow-1": {
+      "$type": "string",
+      "$value": "0 4px 16px #14243D0A"
+    },
+    "shadow-2": {
+      "$type": "string",
+      "$value": "0 16px 48px #14243D29"
+    },
+    "sidebar-accent": {
+      "$type": "color",
+      "$value": "#3459C6"
+    },
+    "sidebar-bg": {
+      "$type": "color",
+      "$value": "#E6EDFC"
+    },
+    "sidebar-border": {
+      "$type": "color",
+      "$value": "#C6D2EB"
+    },
+    "sidebar-secondary": {
+      "$type": "color",
+      "$value": "#445577"
+    },
+    "sidebar-text": {
+      "$type": "color",
+      "$value": "#233253"
+    },
+    "text-inverse": {
+      "$type": "color",
+      "$value": "#FFFFFF"
+    },
+    "text-muted": {
+      "$type": "color",
+      "$value": "#4D5D7A"
+    },
+    "text-primary": {
+      "$type": "color",
+      "$value": "#233253"
+    },
+    "text-secondary": {
+      "$type": "color",
+      "$value": "#445577"
+    },
+    "violet": {
+      "$type": "color",
+      "$value": "#624477"
+    },
+    "violet-muted": {
+      "$type": "color",
+      "$value": "#F7DDE2"
+    },
+    "warning": {
+      "$type": "color",
+      "$value": "#805016"
+    },
+    "warning-muted": {
+      "$type": "color",
+      "$value": "#FFF0CF"
+    }
+  }
+}

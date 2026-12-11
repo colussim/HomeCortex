@@ -23,25 +23,30 @@ stt:
   condition_on_previous_text: false
   device: cpu # cpu | cuda | auto (auto = GPU/NPU if available, otherwise CPU)
   compute_type: int8  # int8 | float16 | float32
+  warmup_on_startup: true       # MLX only; generated silence and cached weights, no microphone
  
 
 # ── LLM ───────────────────────────────────────────────────────────────────────
 llm:
   backend: ollama               # ollama | llama_cpp | openai
-  model: qwen2.5:3b
+  model: qwen3.5:9b-mtp-nvfp4
   temperature: 0.7
-  top_p: 0.9
-  repeat_penalty: 1.1
-  num_predict: 50               # max tokens generated — keep low for speed
+  top_p: 0.8
+  repeat_penalty: 1.0
+  num_predict: 512              # Bound reasoning and the short spoken answer.
   context_size: 4096
   enabled: true                 # false = bypass mode only, without LLM
-  ollama_keep_alive: -1         # -1 = keep the model loaded permanently
+  ollama_keep_alive: -1         # Integer seconds; -1 keeps loaded, 0 unloads after each call
+  ollama_think: true
 
 # ── TTS — Text-to-Speech ──────────────────────────────────────────────────────
 tts:
   elevenlabs_enabled: true      # true = ElevenLabs, false = Piper local
   elevenlabs_voice_id: 6vTyAgAT8PncODBcLjRf
   elevenlabs_model_id: eleven_turbo_v2_5
+  # Direct satellite-rate PCM; MP3 remains available for compatibility.
+  elevenlabs_output_format: pcm_48000
+  elevenlabs_speed: 0.75
   cache_enabled: true
   cache_db: data/tts_cache.db
   # Piper (used if elevenlabs_enabled: false)
@@ -109,6 +114,7 @@ whisper:
 
 # ── HA Entities ───────────────────────────────────────────────────────────────
 ha:
+  ca_bundle: ""
   # HA registry file to load voice aliases
   registry_file: HA/core.entity_registry
   # JSON cache of entities (automatically generated)
@@ -145,3 +151,10 @@ ha:
     - co2
     - presence
     - smoke
+
+# Bounded request execution; one configured identity remains sequential.
+performance:
+  request_workers: 2
+  max_pending_requests: 8       # Includes running and waiting requests
+  per_identity_pending: 2
+  queue_timeout_seconds: 15    # Queue-only deadline; active work is never retried automatically

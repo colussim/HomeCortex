@@ -1,0 +1,45 @@
+/* Author: Emmanuel COLUSSI */
+[data-oa-theme="bleu-solaire"] {
+  color-scheme: light;
+  --oa-bg-canvas: #f0f4ff;
+  --oa-bg-elevated: #e6edfc;
+  --oa-bg-overlay: #23325366;
+  --oa-bg-surface: #ffffff;
+  --oa-border: #73819e;
+  --oa-border-strong: #5d6e92;
+  --oa-border-subtle: #d5dff4;
+  --oa-critical: #ad354a;
+  --oa-critical-muted: #fce7ec;
+  --oa-diagram-dot: #cfdaf1;
+  --oa-flow-error: #fce7ec;
+  --oa-flow-input: #dee7fc;
+  --oa-flow-output: #dee7fc;
+  --oa-flow-rule: #f7dde2;
+  --oa-flow-transform: #fff0cf;
+  --oa-font-editorial: "Manrope", system-ui, sans-serif;
+  --oa-font-ui: "Manrope", system-ui, sans-serif;
+  --oa-glow-mint: 0 0 0 3px #3459c626;
+  --oa-glow-violet: 0 0 0 3px #62447726;
+  --oa-mint: #3459c6;
+  --oa-mint-hover: #2948a6;
+  --oa-mint-muted: #dee7fc;
+  --oa-selection-bg: #f5c861;
+  --oa-selection-border: #9c7624;
+  --oa-selection-marker: #233253;
+  --oa-selection-text: #233253;
+  --oa-shadow-1: 0 4px 16px #14243d0a;
+  --oa-shadow-2: 0 16px 48px #14243d29;
+  --oa-sidebar-accent: #3459c6;
+  --oa-sidebar-bg: #e6edfc;
+  --oa-sidebar-border: #c6d2eb;
+  --oa-sidebar-secondary: #445577;
+  --oa-sidebar-text: #233253;
+  --oa-text-inverse: #ffffff;
+  --oa-text-muted: #4d5d7a;
+  --oa-text-primary: #233253;
+  --oa-text-secondary: #445577;
+  --oa-violet: #624477;
+  --oa-violet-muted: #f7dde2;
+  --oa-warning: #805016;
+  --oa-warning-muted: #fff0cf;
+}

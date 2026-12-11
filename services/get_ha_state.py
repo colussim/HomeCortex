@@ -13,18 +13,30 @@ Uses the HA REST API: GET /api/states/<entity_id>
 """
 
 import os
+from difflib import get_close_matches
+from typing import TYPE_CHECKING
+
 import requests
 from dotenv import load_dotenv
-from difflib import get_close_matches
+
+from services.home_assistant_tls import request_options
+
+if TYPE_CHECKING:
+    from services.config_loader import KiraConfig, LangConfig
+
+_LANG: LangConfig | None
+_KIRA: KiraConfig | None
 
 try:
+    from services.config_loader import KIRA as _KIRA
     from services.config_loader import LANG as _LANG
 except ImportError:
     _LANG = None
+    _KIRA = None
 
 load_dotenv()
 
-HA_URL   = os.getenv("HA_URL_C", os.getenv("HA_URL", "http://homeassistant.local:8123")).rstrip("/").removesuffix("/api")
+HA_URL   = os.getenv("HA_URL_C", os.getenv("HA_URL", "https://homeassistant.local:8443")).rstrip("/").removesuffix("/api")
 HA_TOKEN = os.getenv("HA_TOKEN", "")
 TIMEOUT  = 5
 
@@ -105,16 +117,18 @@ def run(entity_id: str) -> str:
 def _fetch_state(entity_id: str, headers: dict) -> dict | None:
     """Calls GET /api/states/<entity_id>. Returns dict or None."""
     try:
+        url = f"{HA_URL}/api/states/{entity_id}"
         r = requests.get(
-            f"{HA_URL}/api/states/{entity_id}",
+            url,
             headers=headers,
-            timeout=TIMEOUT
+            timeout=TIMEOUT,
+            **request_options(url, _KIRA.ha_ca_bundle if _KIRA else ""),
         )
         if r.status_code == 404:
             return None
         r.raise_for_status()
         return r.json()
-    except Exception:
+    except (requests.RequestException, OSError, ValueError, TypeError):
         return None
 
 
@@ -125,10 +139,12 @@ def _fuzzy_find_entity(name: str, headers: dict) -> str | None:
     "sensor.temperature_exterieure".
     """
     try:
-        r = requests.get(f"{HA_URL}/api/states", headers=headers, timeout=TIMEOUT)
+        url = f"{HA_URL}/api/states"
+        r = requests.get(url, headers=headers, timeout=TIMEOUT,
+                         **request_options(url, _KIRA.ha_ca_bundle if _KIRA else ""))
         r.raise_for_status()
         all_states = r.json()
-    except Exception:
+    except (requests.RequestException, OSError, ValueError, TypeError):
         return None
 
     entity_ids     = [s["entity_id"] for s in all_states]

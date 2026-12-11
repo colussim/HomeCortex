@@ -1,0 +1,180 @@
+{
+  "$schema": "https://design-tokens.github.io/community-group/format/",
+  "name": "Lagon électrique",
+  "version": "1.0.0",
+  "extends": "./design-tokens.json",
+  "theme": {
+    "id": "lagon-electrique",
+    "name": "Lagon électrique",
+    "description": "Pétrole, citron vert et bleu glacé.",
+    "colorMode": "light",
+    "fonts": "Space Grotesk + Manrope",
+    "swatches": ["#123F4B", "#145D70", "#D9EE62", "#D5E8F5", "#EEA579"]
+  },
+  "tokens": {
+    "bg-canvas": {
+      "$type": "color",
+      "$value": "#EEF5FA"
+    },
+    "bg-elevated": {
+      "$type": "color",
+      "$value": "#E5EFF6"
+    },
+    "bg-overlay": {
+      "$type": "color",
+      "$value": "#123F4B66"
+    },
+    "bg-surface": {
+      "$type": "color",
+      "$value": "#FFFFFF"
+    },
+    "border": {
+      "$type": "color",
+      "$value": "#718493"
+    },
+    "border-strong": {
+      "$type": "color",
+      "$value": "#5B7384"
+    },
+    "border-subtle": {
+      "$type": "color",
+      "$value": "#D1E1EA"
+    },
+    "critical": {
+      "$type": "color",
+      "$value": "#B53D43"
+    },
+    "critical-muted": {
+      "$type": "color",
+      "$value": "#FDECEE"
+    },
+    "diagram-dot": {
+      "$type": "color",
+      "$value": "#CEDFE9"
+    },
+    "flow-error": {
+      "$type": "color",
+      "$value": "#FDECEE"
+    },
+    "flow-input": {
+      "$type": "color",
+      "$value": "#EDF7CB"
+    },
+    "flow-output": {
+      "$type": "color",
+      "$value": "#E3F1F5"
+    },
+    "flow-rule": {
+      "$type": "color",
+      "$value": "#FCEBDD"
+    },
+    "flow-transform": {
+      "$type": "color",
+      "$value": "#D5E8F5"
+    },
+    "font-editorial": {
+      "$type": "string",
+      "$value": "\"Space Grotesk\", \"Manrope\", system-ui, sans-serif"
+    },
+    "font-ui": {
+      "$type": "string",
+      "$value": "\"Manrope\", system-ui, sans-serif"
+    },
+    "glow-mint": {
+      "$type": "string",
+      "$value": "0 0 0 3px #145D7026"
+    },
+    "glow-violet": {
+      "$type": "string",
+      "$value": "0 0 0 3px #275D8F26"
+    },
+    "mint": {
+      "$type": "color",
+      "$value": "#145D70"
+    },
+    "mint-hover": {
+      "$type": "color",
+      "$value": "#0F4A5A"
+    },
+    "mint-muted": {
+      "$type": "color",
+      "$value": "#E3F1F5"
+    },
+    "selection-bg": {
+      "$type": "color",
+      "$value": "#D9EE62"
+    },
+    "selection-border": {
+      "$type": "color",
+      "$value": "#879B2C"
+    },
+    "selection-marker": {
+      "$type": "color",
+      "$value": "#123F4B"
+    },
+    "selection-text": {
+      "$type": "color",
+      "$value": "#123F4B"
+    },
+    "shadow-1": {
+      "$type": "string",
+      "$value": "0 4px 16px #14243D0A"
+    },
+    "shadow-2": {
+      "$type": "string",
+      "$value": "0 16px 48px #14243D29"
+    },
+    "sidebar-accent": {
+      "$type": "color",
+      "$value": "#D9EE62"
+    },
+    "sidebar-bg": {
+      "$type": "color",
+      "$value": "#123F4B"
+    },
+    "sidebar-border": {
+      "$type": "color",
+      "$value": "#376775"
+    },
+    "sidebar-secondary": {
+      "$type": "color",
+      "$value": "#C0D8E0"
+    },
+    "sidebar-text": {
+      "$type": "color",
+      "$value": "#F0FAFC"
+    },
+    "text-inverse": {
+      "$type": "color",
+      "$value": "#FFFFFF"
+    },
+    "text-muted": {
+      "$type": "color",
+      "$value": "#496574"
+    },
+    "text-primary": {
+      "$type": "color",
+      "$value": "#123F4B"
+    },
+    "text-secondary": {
+      "$type": "color",
+      "$value": "#3E5D6B"
+    },
+    "violet": {
+      "$type": "color",
+      "$value": "#275D8F"
+    },
+    "violet-muted": {
+      "$type": "color",
+      "$value": "#D5E8F5"
+    },
+    "warning": {
+      "$type": "color",
+      "$value": "#805016"
+    },
+    "warning-muted": {
+      "$type": "color",
+      "$value": "#FCEBDD"
+    }
+  }
+}

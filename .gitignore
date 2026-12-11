@@ -6,6 +6,16 @@ __pycache__/
 *.py[cod]
 .venv/
 data/*.db
+/data/
+*.key
+*.p12
+*.pfx
 control-plane/web/node_modules/
+**/node_modules/
+/control-plane/web-next/
 control-plane/homecortex-control
 /dist/
+/.local/reports/
+/.local/remote-snapshots/
+/.local/
+/.control-plane/

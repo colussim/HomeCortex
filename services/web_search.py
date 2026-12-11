@@ -16,7 +16,14 @@ DuckDuckGo Instant Answer returns:
   - Definition   : definition for terms
 """
 
+from typing import TYPE_CHECKING
+
 import requests
+
+if TYPE_CHECKING:
+    from services.config_loader import LangConfig
+
+_LANG: LangConfig | None
 
 try:
     from services.config_loader import LANG as _LANG
@@ -59,7 +66,7 @@ def run(query: str) -> str:
     except requests.exceptions.Timeout:
         return (_LANG._d.get("search_timeout", "Search timeout.")
                 if _LANG and hasattr(_LANG, "_d") else "Search timeout.")
-    except Exception as e:
+    except (requests.RequestException, OSError, ValueError, TypeError, KeyError) as e:
         msg = (_LANG._d.get("search_error", "Search error: {error}")
                if _LANG and hasattr(_LANG, "_d") else "Search error: {error}")
         return msg.format(error=str(e)[:60])

@@ -41,7 +41,7 @@ def _load_yaml(path: str) -> dict:
         with open(path, "r", encoding="utf-8") as f:
             data = yaml.safe_load(f) or {}
         return data
-    except Exception as e:
+    except (OSError, yaml.YAMLError, UnicodeError) as e:
         print(f"⚠️  Error reading {path} : {e}")
         return {}
 
@@ -79,7 +79,7 @@ if not _raw_lang and _LANG != "fr":
 if _raw_lang:
     print(f"✅ Language loaded : {_raw_lang.get('language_name', _LANG)}")
 if _raw_personas:
-    print(f"✅ Personas loaded")
+    print("✅ Personas loaded")
 if _raw_phonetic:
     print(f"✅ Phonetic corrections : {len(_raw_phonetic.get('corrections', {}))} entries")
 if _raw_groups:
@@ -103,6 +103,13 @@ class KiraConfig:
     def _get(self, *keys, default=None):
         return _get(self._d, *keys, default=default)
 
+    @property
+    def ha_ca_bundle(self) -> str:
+        value = self._get("ha", "ca_bundle", default="")
+        if not isinstance(value, str):
+            raise TypeError("ha.ca_bundle must be a string")
+        return value
+
     # ── Langue ────────────────────────────────────────────────────────────────
     @property
     def language(self) -> str:
@@ -121,12 +128,12 @@ class KiraConfig:
     @property
     def llm_temperature(self) -> float:
         return float(self._get("llm", "temperature",
-               default=os.getenv("LLM_TEMPERATURE", 0.7)))
+               default=os.getenv("LLM_TEMPERATURE", "0.7")))
 
     @property
     def llm_num_predict(self) -> int:
         return int(self._get("llm", "num_predict",
-               default=os.getenv("LLM_NUM_PREDICT", 50)))
+               default=os.getenv("LLM_NUM_PREDICT", "50")))
 
     # ── TTS ───────────────────────────────────────────────────────────────────
     @property
@@ -663,7 +670,7 @@ ROOM_GROUPS = RoomGroupsConfig(_raw_groups)
 
 # ── Test en ligne de commande ──────────────────────────────────────────────────
 if __name__ == "__main__":
-    print(f"\n=== Config chargée ===")
+    print("\n=== Config chargée ===")
     print(f"Kira config : LLM={KIRA.llm_model}, speaker={KIRA.speaker_enabled}, seuil={KIRA.speaker_threshold}")
     print(f"Langue      : {LANG.language}")
     print(f"Verbes HA   : {LANG.ha_action_verbs[:5]}...")
@@ -671,7 +678,7 @@ if __name__ == "__main__":
     print(f"Corrections : {list(PHONETIC.corrections.items())[:3]}...")
     print(f"Groupes     : {list(ROOM_GROUPS.groups.keys())[:5]}...")
 
-    print(f"\n=== Tests ===")
+    print("\n=== Tests ===")
     print(f"Phonétique  : 'et un salon' → '{PHONETIC.apply('et un salon')}'")
     print(f"Normalize   : 'la lumière salon' → '{LANG.normalize_text('la lumière salon')}'")
     print(f"Personalize : 'Il est 14h.' → '{LANG.personalize('Il est 14h.', 'Emmanuel')}'")

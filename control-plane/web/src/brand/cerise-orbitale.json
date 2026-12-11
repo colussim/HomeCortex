@@ -1,0 +1,180 @@
+{
+  "$schema": "https://design-tokens.github.io/community-group/format/",
+  "name": "Cerise orbitale",
+  "version": "1.0.0",
+  "extends": "./design-tokens.json",
+  "theme": {
+    "id": "cerise-orbitale",
+    "name": "Cerise orbitale",
+    "description": "Framboise, aubergine et pervenche.",
+    "colorMode": "light",
+    "fonts": "Bricolage Grotesque + Manrope",
+    "swatches": ["#B62C63", "#F8DFE9", "#CDD8FA", "#F5AD5D", "#40244C"]
+  },
+  "tokens": {
+    "bg-canvas": {
+      "$type": "color",
+      "$value": "#F6F1F7"
+    },
+    "bg-elevated": {
+      "$type": "color",
+      "$value": "#EEE6F1"
+    },
+    "bg-overlay": {
+      "$type": "color",
+      "$value": "#40244C66"
+    },
+    "bg-surface": {
+      "$type": "color",
+      "$value": "#FFFFFF"
+    },
+    "border": {
+      "$type": "color",
+      "$value": "#87728F"
+    },
+    "border-strong": {
+      "$type": "color",
+      "$value": "#745D7C"
+    },
+    "border-subtle": {
+      "$type": "color",
+      "$value": "#E3D7E8"
+    },
+    "critical": {
+      "$type": "color",
+      "$value": "#AA3542"
+    },
+    "critical-muted": {
+      "$type": "color",
+      "$value": "#FCE8EB"
+    },
+    "diagram-dot": {
+      "$type": "color",
+      "$value": "#E0D2E7"
+    },
+    "flow-error": {
+      "$type": "color",
+      "$value": "#FCE8EB"
+    },
+    "flow-input": {
+      "$type": "color",
+      "$value": "#F8DFE9"
+    },
+    "flow-output": {
+      "$type": "color",
+      "$value": "#F8DFE9"
+    },
+    "flow-rule": {
+      "$type": "color",
+      "$value": "#FDEBD8"
+    },
+    "flow-transform": {
+      "$type": "color",
+      "$value": "#E2E9FC"
+    },
+    "font-editorial": {
+      "$type": "string",
+      "$value": "\"Bricolage Grotesque\", \"Manrope\", system-ui, sans-serif"
+    },
+    "font-ui": {
+      "$type": "string",
+      "$value": "\"Manrope\", system-ui, sans-serif"
+    },
+    "glow-mint": {
+      "$type": "string",
+      "$value": "0 0 0 3px #B62C6326"
+    },
+    "glow-violet": {
+      "$type": "string",
+      "$value": "0 0 0 3px #405FA826"
+    },
+    "mint": {
+      "$type": "color",
+      "$value": "#B62C63"
+    },
+    "mint-hover": {
+      "$type": "color",
+      "$value": "#9F2355"
+    },
+    "mint-muted": {
+      "$type": "color",
+      "$value": "#F8DFE9"
+    },
+    "selection-bg": {
+      "$type": "color",
+      "$value": "#F8DFE9"
+    },
+    "selection-border": {
+      "$type": "color",
+      "$value": "#B62C63"
+    },
+    "selection-marker": {
+      "$type": "color",
+      "$value": "#B62C63"
+    },
+    "selection-text": {
+      "$type": "color",
+      "$value": "#A32557"
+    },
+    "shadow-1": {
+      "$type": "string",
+      "$value": "0 4px 16px #14243D0A"
+    },
+    "shadow-2": {
+      "$type": "string",
+      "$value": "0 16px 48px #14243D29"
+    },
+    "sidebar-accent": {
+      "$type": "color",
+      "$value": "#B62C63"
+    },
+    "sidebar-bg": {
+      "$type": "color",
+      "$value": "#FFFFFF"
+    },
+    "sidebar-border": {
+      "$type": "color",
+      "$value": "#E3D7E8"
+    },
+    "sidebar-secondary": {
+      "$type": "color",
+      "$value": "#62456C"
+    },
+    "sidebar-text": {
+      "$type": "color",
+      "$value": "#40244C"
+    },
+    "text-inverse": {
+      "$type": "color",
+      "$value": "#FFFFFF"
+    },
+    "text-muted": {
+      "$type": "color",
+      "$value": "#6A4C72"
+    },
+    "text-primary": {
+      "$type": "color",
+      "$value": "#40244C"
+    },
+    "text-secondary": {
+      "$type": "color",
+      "$value": "#62456C"
+    },
+    "violet": {
+      "$type": "color",
+      "$value": "#405FA8"
+    },
+    "violet-muted": {
+      "$type": "color",
+      "$value": "#E2E9FC"
+    },
+    "warning": {
+      "$type": "color",
+      "$value": "#805016"
+    },
+    "warning-muted": {
+      "$type": "color",
+      "$value": "#FDEBD8"
+    }
+  }
+}

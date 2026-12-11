@@ -5,16 +5,20 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import sys
 from pathlib import Path
+from types import ModuleType
 
+yaml: ModuleType | None
 try:
-    import yaml
+    import yaml as _yaml
+    yaml = _yaml
 except ImportError:
     yaml = None
 
+
+VALIDATION_ERRORS = (OSError, ValueError, TypeError, AttributeError) + ((yaml.YAMLError,) if yaml is not None else ())
 
 REQUIRED_CONFIG = (
     "kira.yaml",
@@ -83,7 +87,7 @@ def validate(root: Path, allow_placeholders: bool) -> list[str]:
                 errors.append("install.yaml: version must be 1")
             if not re.search(r"(?m)^\s+profile:\s*\S+", install_text):
                 errors.append("install.yaml: instance.profile is required")
-    except Exception as exc:
+    except VALIDATION_ERRORS as exc:
         errors.append(f"install.yaml: {exc}")
 
     for relative in REQUIRED_CONFIG:
@@ -95,7 +99,7 @@ def validate(root: Path, allow_placeholders: bool) -> list[str]:
                 yaml.safe_load(path.read_text(encoding="utf-8"))
             elif not path.read_text(encoding="utf-8").strip():
                 errors.append(f"config/{relative}: file is empty")
-        except Exception as exc:
+        except VALIDATION_ERRORS as exc:
             errors.append(f"config/{relative}: {exc}")
 
     try:
@@ -117,7 +121,7 @@ def validate(root: Path, allow_placeholders: bool) -> list[str]:
             )
         if elevenlabs_enabled and not env.get("ELEVENLABS_API_KEY"):
             errors.append(".env: ELEVENLABS_API_KEY is required when ElevenLabs is enabled")
-    except Exception as exc:
+    except VALIDATION_ERRORS as exc:
         errors.append(f".env: {exc}")
 
     return errors

@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "profile": "homecortex-python-sast",
+  "scannerVersion": "1.33.1",
+  "pythonVersion": [3, 14],
+  "yamlVersion": "6.0.3",
+  "rules": ".opengrep/python/python-safety.yml",
+  "fixtures": "tests/opengrep/python",
+  "sourceRoots": ["server.py", "backends", "services", "transport", "scripts", "tests"],
+  "classifications": {
+    "python.no-disabled-tls": "tls-verification-alert",
+    "python.no-dynamic-code": "code-execution-alert"
+  },
+  "requirements": ["qualified positive and negative fixtures", "complete declared Python scope", "no findings including ignored findings", "no scanner errors", "unchanged source during execution"],
+  "limitations": "Literal certificate verification bypasses and direct eval or exec calls only. Dynamic aliases, indirect configuration, authorization, dependency security and complete TLS policy require separate review. An alert does not establish a confirmed vulnerability.",
+  "evidence": {
+    "directory": ".local/reports/python-security/runs",
+    "retention": "Keep distinct runs until explicit operator cleanup. No automatic deletion.",
+    "publication": "disabled"
+  },
+  "projectGate": "This security profile does not qualify Python coverage, duplication, type checking or the complete project Quality Gate."
+}

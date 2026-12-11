@@ -1,0 +1,44 @@
+/* Author: Emmanuel COLUSSI */
+/* Copyright (c) 2026 Emmanuel COLUSSI */
+/* SPDX-License-Identifier: MIT */
+
+.busy {
+  --busy-dur: 1.6s;
+  --busy-color: var(--busy-accent, var(--accent, var(--oa-mint, currentColor)));
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: inherit;
+  line-height: 0;
+  vertical-align: middle;
+}
+.busy svg { width: 4em; height: 1em; overflow: visible; pointer-events: none; }
+.busy-l { stroke: currentColor; stroke-width: 1.5; opacity: 0.35; vector-effect: non-scaling-stroke; }
+.busy-n {
+  fill: transparent;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  animation: busy-n var(--busy-dur) linear infinite;
+}
+.busy-n1 { animation-delay: calc(var(--busy-dur) * 0.1); }
+.busy-n2 { animation-delay: calc(var(--busy-dur) * 0.5); }
+.busy-n3 { animation-delay: calc(var(--busy-dur) * 0.9); }
+.busy-m { fill: var(--busy-color); animation: busy-m var(--busy-dur) infinite; }
+.busy-status { display: flex; align-items: center; flex-wrap: wrap; gap: var(--oa-space-2, 8px); }
+
+@keyframes busy-n {
+  0% { fill: var(--busy-color); stroke: var(--busy-color); }
+  22%, 100% { fill: transparent; stroke: currentColor; }
+}
+@keyframes busy-m {
+  0% { transform: translateX(0); opacity: 0; }
+  10% { transform: translateX(0); opacity: 1; animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1); }
+  90% { transform: translateX(52px); opacity: 1; }
+  100% { transform: translateX(52px); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .busy-n, .busy-m { animation: none; }
+  .busy-m { display: none; }
+  .busy-n2 { fill: var(--busy-color); stroke: var(--busy-color); }
+}

@@ -1,0 +1,54 @@
+{
+  "source": "brand-guidelines",
+  "revision": "0069f68b23b45bc078ed6f72ddc0cf85409eac28",
+  "styles": [
+    {
+      "source": "styles/obsidian-aurora.css",
+      "target": "src/styles/brand/obsidian-aurora.css",
+      "source_sha256": "d4c1f6368891375650fc1df7cd9de1bae0cb70cde030fa083bc1829e4cc96507",
+      "adaptation": "Exact copy"
+    },
+    {
+      "source": "styles/theme-fonts.css",
+      "target": "src/styles/brand/theme-fonts.css",
+      "source_sha256": "163d05f7e4769cb80d9cab9e143438f4da5895192dd3d98d4918813373283db4",
+      "adaptation": "Local font relative path"
+    },
+    {
+      "source": "styles/lagon-electrique.css",
+      "target": "src/styles/brand/lagon-electrique.css",
+      "source_sha256": "51df70abbdab07f04ae44bd85c3c7cf26966477a3b357be510882a909931e31e",
+      "adaptation": "Exact copy"
+    },
+    {
+      "source": "styles/cerise-orbitale.css",
+      "target": "src/styles/brand/cerise-orbitale.css",
+      "source_sha256": "5db588075b1e159e2c719cae7a1bd797f5aac921eb90f4d29312f75d520446c0",
+      "adaptation": "Exact copy"
+    },
+    {
+      "source": "styles/bleu-solaire.css",
+      "target": "src/styles/brand/bleu-solaire.css",
+      "source_sha256": "c7feadef4a9ca1298d7d0461ae899c65c3b2c5377723f853d1cfb2d6b833bfa4",
+      "adaptation": "Exact copy"
+    },
+    {
+      "source": "styles/cobalt-editorial.css",
+      "target": "src/styles/brand/cobalt-editorial.css",
+      "source_sha256": "d89bcc10a3ff11be51e672f42bcd179d09f670ed67ab00058347ea8bccb36236",
+      "adaptation": "Exact copy"
+    },
+    {
+      "source": "styles/template-primitives.css",
+      "target": "src/styles/brand/template-primitives.css",
+      "source_sha256": "fc78da8b8d840d99bba970c27fda51350206a26064f42f052633f7a252604e7c",
+      "adaptation": "Exact copy"
+    },
+    {
+      "source": "styles/busy.css",
+      "target": "src/styles/brand/busy.css",
+      "source_sha256": "c1748e83446c6a5a88db6e0e6e7d8f205677b49f43dbc753495cd4dd1bca3fd3",
+      "adaptation": "Exact copy"
+    }
+  ]
+}

@@ -28,12 +28,15 @@ Variables .env :
   HF_TOKEN=hf_...            # HuggingFace token (pyannote model requires license acceptance)
 """
 
-import os
 import io
-import struct
+import os
 import sqlite3
+
 import numpy as np
 from dotenv import load_dotenv
+from httpx import HTTPError
+
+from services.diagnostics import report_failure
 
 load_dotenv()
 
@@ -114,8 +117,7 @@ def init():
 
     # ──------------------------- Load the pyannote model -------------------------
     try:
-        from pyannote.audio import Model
-        from pyannote.audio import Inference
+        from pyannote.audio import Inference, Model
 
         print(f"⏳ Loading speaker ID model : {SPEAKER_MODEL}")
         kwargs = {}
@@ -129,8 +131,8 @@ def init():
         print("⚠️  pyannote.audio not installed — pip install pyannote.audio")
         print("   Speaker recognition disabled.")
         return
-    except Exception as e:
-        print(f"⚠️  Unable to load {SPEAKER_MODEL} : {e}")
+    except (OSError, RuntimeError, ValueError, TypeError, EOFError, sqlite3.Error, HTTPError) as e:
+        report_failure("Optional speaker operation failed", e)
         if "HF_TOKEN" in str(e) or "token" in str(e).lower():
             print(f"   → Accept the license at https://hf.co/{SPEAKER_MODEL}")
             print("   → Then add HF_TOKEN=hf_... in .env")
@@ -188,8 +190,8 @@ def identify(wav_bytes: bytes) -> tuple[str | None, float]:
             print(f"  Speaker ID : unknown (best={best_name}, score={best_score:.3f} < {SPEAKER_THRESHOLD})")
             return None, float(best_score)
 
-    except Exception as e:
-        print(f"  Speaker ID error : {e}")
+    except (ImportError, OSError, RuntimeError, ValueError, TypeError, EOFError, sqlite3.Error, HTTPError) as e:
+        report_failure("Optional speaker operation failed", e)
         return None, 0.0
 
 
@@ -200,7 +202,6 @@ def _compute_embedding(wav_bytes: bytes) -> np.ndarray | None:
 
     try:
         import torchaudio
-        import torch
 
         # Decode the WAV from bytes
         buf = io.BytesIO(wav_bytes)
@@ -217,8 +218,8 @@ def _compute_embedding(wav_bytes: bytes) -> np.ndarray | None:
 
         return np.array(embedding).flatten().astype(np.float32)
 
-    except Exception as e:
-        print(f"  Embedding error : {e}")
+    except (ImportError, OSError, RuntimeError, ValueError, TypeError, EOFError, sqlite3.Error, HTTPError) as e:
+        report_failure("Optional speaker operation failed", e)
         return None
 
 

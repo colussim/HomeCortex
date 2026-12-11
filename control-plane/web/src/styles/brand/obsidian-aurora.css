@@ -1,0 +1,141 @@
+/* Obsidian Aurora 1.0 — primitives sans dépendance de framework */
+:root {
+  color-scheme: dark;
+  --oa-bg-canvas: #090b0f;
+  --oa-bg-surface: #12161d;
+  --oa-bg-elevated: #1a2029;
+  --oa-bg-overlay: rgb(5 7 11 / 80%);
+  --oa-text-primary: #f3f0e8;
+  --oa-text-secondary: #a7afbc;
+  --oa-text-muted: #707a89;
+  --oa-text-inverse: #090b0f;
+  --oa-border-subtle: #202733;
+  --oa-border: #2b3340;
+  --oa-border-strong: #485467;
+  --oa-mint: #73f7c2;
+  --oa-mint-muted: #244e42;
+  --oa-violet: #8c6bff;
+  --oa-violet-muted: #352c62;
+  --oa-warning: #f2b84b;
+  --oa-critical: #ff6b6b;
+  --oa-space-1: 4px;
+  --oa-space-2: 8px;
+  --oa-space-3: 12px;
+  --oa-space-4: 16px;
+  --oa-space-6: 24px;
+  --oa-space-8: 32px;
+  --oa-space-12: 48px;
+  --oa-space-16: 64px;
+  --oa-radius-xs: 4px;
+  --oa-radius-sm: 8px;
+  --oa-radius-md: 12px;
+  --oa-radius-lg: 16px;
+  --oa-radius-xl: 24px;
+  --oa-font-ui: "Inter Variable", Inter, system-ui, sans-serif;
+  --oa-font-editorial: "Instrument Serif", Georgia, serif;
+  --oa-font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --oa-shadow-1: 0 8px 24px rgb(0 0 0 / 18%);
+  --oa-shadow-2: 0 18px 48px rgb(0 0 0 / 34%);
+  --oa-glow-mint: 0 0 24px rgb(115 247 194 / 22%);
+  --oa-glow-violet: 0 0 24px rgb(140 107 255 / 20%);
+  --oa-duration-fast: 120ms;
+  --oa-duration-standard: 180ms;
+  --oa-duration-panel: 240ms;
+  --oa-ease: cubic-bezier(.2, .8, .2, 1);
+}
+
+[data-oa-context] {
+  min-height: 100%;
+  background: var(--oa-bg-canvas);
+  color: var(--oa-text-primary);
+  font-family: var(--oa-font-ui);
+  accent-color: var(--oa-mint);
+}
+
+[data-oa-context="app"] {
+  --oa-control-height: 44px;
+  --oa-component-radius: var(--oa-radius-md);
+  --oa-body-size: 16px;
+  --oa-section-gap: var(--oa-space-8);
+}
+
+[data-oa-context="admin"] {
+  --oa-control-height: 36px;
+  --oa-component-radius: var(--oa-radius-sm);
+  --oa-body-size: 14px;
+  --oa-section-gap: var(--oa-space-6);
+}
+
+.oa-surface {
+  background: var(--oa-bg-surface);
+  border: 1px solid var(--oa-border-subtle);
+  border-radius: var(--oa-component-radius);
+}
+
+.oa-surface--raised {
+  background: var(--oa-bg-elevated);
+  border-color: var(--oa-border);
+  box-shadow: var(--oa-shadow-1);
+}
+
+.oa-button {
+  min-height: var(--oa-control-height);
+  padding-inline: var(--oa-space-4);
+  border: 1px solid var(--oa-border);
+  border-radius: var(--oa-radius-sm);
+  background: transparent;
+  color: var(--oa-text-primary);
+  font: 600 var(--oa-body-size)/1 var(--oa-font-ui);
+  transition: color var(--oa-duration-fast), background var(--oa-duration-fast), border-color var(--oa-duration-fast), transform var(--oa-duration-fast);
+}
+
+.oa-button:hover { background: var(--oa-bg-elevated); border-color: var(--oa-border-strong); }
+.oa-button:active { transform: translateY(1px); }
+.oa-button--primary { background: var(--oa-mint); border-color: var(--oa-mint); color: var(--oa-text-inverse); }
+.oa-button--primary:hover { background: #91fbd3; border-color: #91fbd3; box-shadow: var(--oa-glow-mint); }
+.oa-button--danger { border-color: var(--oa-critical); color: var(--oa-critical); }
+
+.oa-field {
+  min-height: var(--oa-control-height);
+  border: 1px solid var(--oa-border);
+  border-radius: var(--oa-radius-sm);
+  background: var(--oa-bg-canvas);
+  color: var(--oa-text-primary);
+  padding-inline: var(--oa-space-3);
+}
+
+.oa-button:focus-visible,
+.oa-field:focus-visible,
+[data-oa-context] a:focus-visible {
+  outline: 2px solid var(--oa-mint);
+  outline-offset: 2px;
+}
+
+.oa-editorial-title {
+  margin: 0;
+  color: var(--oa-text-primary);
+  font-family: var(--oa-font-editorial);
+  font-size: clamp(2rem, 4vw, 4rem);
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: -.025em;
+}
+
+.oa-kicker {
+  color: var(--oa-mint);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+
+.oa-number { font-family: var(--oa-font-mono); font-variant-numeric: tabular-nums; }
+.oa-status--success { color: var(--oa-mint); }
+.oa-status--info { color: var(--oa-violet); }
+.oa-status--warning { color: var(--oa-warning); }
+.oa-status--critical { color: var(--oa-critical); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+}
+

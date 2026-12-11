@@ -1,0 +1,108 @@
+{
+  "schemaVersion": 1,
+  "profile": "homecortex-web",
+  "scope": "React Control Plane source and frontend verification tooling",
+  "applicationCoverage": {
+    "include": [
+      "control-plane/web/src/**/*.{ts,tsx}"
+    ],
+    "exclude": [
+      "control-plane/web/src/test/**",
+      "control-plane/web/src/**/*.d.ts"
+    ],
+    "minimumPercent": 80,
+    "measurements": [
+      "lines",
+      "statements",
+      "functions",
+      "branches"
+    ],
+    "semantics": "Full application source coverage. Every application module in this refactor is new or replaced. Existing source is retained in this stricter full scope."
+  },
+  "duplication": {
+    "include": [
+      "control-plane/web/src/**/*.{ts,tsx}"
+    ],
+    "exclude": [
+      "control-plane/web/src/test/**"
+    ],
+    "maximumPercent": 3,
+    "minimumTokens": 50,
+    "semantics": "Full application token and line duplication, measured independently from fixtures and tests."
+  },
+  "sast": {
+    "tool": "opengrep",
+    "version": "1.33.1",
+    "rules": ".opengrep/rules",
+    "scope": [
+      "control-plane/web/src",
+      "control-plane/web/scripts",
+      "control-plane/web/eslint.config.mjs",
+      "control-plane/web/vite.config.ts",
+      "control-plane/web/vitest.config.ts",
+      "scripts/check-web-sast.mjs",
+      "scripts/check-web-quality.mjs"
+    ],
+    "requirements": [
+      "qualified rule fixtures",
+      "nonempty applicable scope",
+      "no ignored or unreviewed findings",
+      "no scanner errors"
+    ],
+    "limitations": "Specific browser injection and credential persistence patterns. This is not an authentication, backend or dependency vulnerability audit."
+  },
+  "compilers": {
+    "typescript": "6.0.3"
+  },
+  "referenceRevision": "Required through QUALITY_BASE_REF. Modified working trees are explicitly identified.",
+  "evidence": {
+    "directory": ".local/reports/web-redesign/runs",
+    "retention": "Keep distinct runs until an operator explicitly removes them. No automatic deletion or remote upload.",
+    "publication": "disabled"
+  },
+  "projectGate": "This profile qualifies the frontend scope. It does not establish a complete Go and Python project gate or change their compiler policies.",
+  "python": {
+    "profile": "homecortex-python",
+    "sourceRoots": [
+      "server.py",
+      "backends",
+      "services",
+      "transport",
+      "scripts"
+    ],
+    "testRoot": "tests",
+    "excludedFixtures": [
+      "tests/opengrep/python"
+    ],
+    "tools": {
+      "ruff": "0.17.3",
+      "mypy": "2.4.1",
+      "coverage": "7.13.0",
+      "jscpd": "5.4.3",
+      "opengrep": "1.33.1"
+    },
+    "coverage": {
+      "minimumNewLinesPercent": 80,
+      "minimumNewBranchesPercent": 80,
+      "semantics": "Executable added or replaced lines, and branch exits whose origin is added or replaced, compared with an explicit committed reference. Untracked source is entirely new. Overall source measurements are retained."
+    },
+    "duplication": {
+      "maximumNewLinesPercent": 3,
+      "minimumTokens": 50,
+      "minimumLines": 5,
+      "mode": "strict",
+      "semantics": "Unique physical lines in clone ranges intersected with added or replaced physical source lines, divided by all added or replaced physical source lines. Full source is compared, including unchanged files. Overall native line and token statistics are retained separately."
+    },
+    "lint": {
+      "requirements": "No Ruff findings. Default rules of the pinned release are retained. No baseline, suppression or automatic exception acceptance."
+    },
+    "types": {
+      "requirements": "Every application and verification source file is checked, including untyped function bodies. Missing application imports remain errors. Named optional external inference SDK imports are opaque boundaries and are documented in pyproject.toml."
+    },
+    "evidence": {
+      "directory": ".local/reports/python-quality/runs",
+      "retention": "Distinct runs remain until explicit operator cleanup. No automatic publication."
+    },
+    "projectGate": "This profile evaluates Python separately. A Python result does not establish the Go or complete project Quality Gate."
+  }
+}

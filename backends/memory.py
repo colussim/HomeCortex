@@ -1,27 +1,32 @@
-"""
-backends/memory.py — SQLite long-term memory for Kira
+# Author: Emmanuel COLUSSI
+# Copyright (c) 2026 Emmanuel COLUSSI
+# SPDX-License-Identifier: MIT
+"""Persist shared legacy facts and explicit notes scoped to a conversation identity.
 
-Stores two types of data:
-  - facts   : persistent information about people and the house
-               e.g., "Emmanuel likes dim lighting in the evening"
-  - history : the last N exchanges per satellite (complements the RAM deque)
-
-Memory is injected into the system prompt at each LLM call.
-
-Usage in server.py :
-    from backends import memory
-    memory.init()
-    facts = memory.get_facts()          # list of strings
-    memory.save_fact("Emmanuel prefers 19°C at night")
-    memory.save_exchange(sat_id, user_text, reply)
+Explicit notes use a separate table so older application versions cannot expose
+these records through shared facts after a rollback. Memory context is reference
+data and never authorizes device actions.
 """
 
+import logging
 import os
 import sqlite3
-from datetime import datetime
+import stat
+import threading
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+
 from dotenv import load_dotenv
 
+from services.explicit_memory import (
+    MAX_NOTE_CHARACTERS,
+    MAX_NOTES_PER_IDENTITY,
+    ExplicitMemoryCapacityError,
+)
+
 load_dotenv()
+
 
 def _load_memory_config() -> dict:
     import yaml
@@ -29,9 +34,7 @@ def _load_memory_config() -> dict:
     path = "config/kira.yaml"
 
     if not os.path.exists(path):
-        raise FileNotFoundError(
-            f"Missing required config file: {path}"
-        )
+        raise FileNotFoundError(f"Missing required config file: {path}")
 
     with open(path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f) or {}
@@ -50,13 +53,26 @@ def _load_memory_config() -> dict:
 
 _cfg = _load_memory_config()
 
-DB_PATH           = _cfg["db"]
-MAX_HISTORY       = _cfg["max_history"]
+DB_PATH = _cfg["db"]
+MAX_HISTORY = _cfg["max_history"]
 ADAPTIVE_THRESHOLD = _cfg["adaptive_threshold"]
 
 _conn: sqlite3.Connection | None = None
+_lock = threading.RLock()
+
+
+@contextmanager
+def _database():
+    """Serialize transactions on the shared process connection."""
+    with _lock:
+        if _conn is None:
+            raise RuntimeError("Persistent memory has not been initialized")
+        with _conn:
+            yield _conn
+
 
 _lang = None
+
 
 def _get_lang():
     """Returns the LANG instance from config_loader (lazy loading)."""
@@ -64,24 +80,39 @@ def _get_lang():
     if _lang is None:
         try:
             from services.config_loader import LANG as _L
+
             _lang = _L
         except ImportError:
             _lang = None
     return _lang
 
 
-
-
 # ───------------------------- Initialization -------------------------
+
 
 def init():
     """Opens (or creates) the SQLite database. Called once at server startup."""
     global _conn
-    os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
-    _conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-    _conn.row_factory = sqlite3.Row
-
-    _conn.executescript("""
+    with _lock:
+        if _conn is not None:
+            return
+        if DB_PATH == ":memory:":
+            raise ValueError("Persistent memory requires a file-backed database")
+        if MAX_HISTORY < 1:
+            raise ValueError("memory.max_history must be positive")
+        os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
+        descriptor = os.open(DB_PATH, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            info = os.fstat(descriptor)
+            if info.st_uid != os.getuid() or not stat.S_ISREG(info.st_mode):
+                raise PermissionError("Memory database must be an owned regular file")
+            os.fchmod(descriptor, 0o600)
+        finally:
+            os.close(descriptor)
+        connection = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=5)
+        connection.row_factory = sqlite3.Row
+        try:
+            connection.executescript("""
         CREATE TABLE IF NOT EXISTS facts (
             id        INTEGER PRIMARY KEY AUTOINCREMENT,
             content   TEXT    NOT NULL,
@@ -109,20 +140,35 @@ def init():
 
         CREATE INDEX IF NOT EXISTS idx_history_sat ON history(satellite_id, id DESC);
         CREATE INDEX IF NOT EXISTS idx_stats_intent ON query_stats(intent, count DESC);
-    """)
-    _conn.commit()
-    print(f"✅ SQLite memory initialized : {DB_PATH}")
+            """)
+            migration = Path(__file__).parent / "migrations/0001_explicit_notes.sql"
+            connection.executescript(migration.read_text(encoding="utf-8"))
+            connection.commit()
+        except (sqlite3.Error, OSError, UnicodeError):
+            connection.close()
+            raise
+        _conn = connection
+        logging.getLogger(__name__).info("Persistent SQLite memory initialized")
+
+
+def close():
+    """Close the connection without deleting durable state."""
+    global _conn
+    with _lock:
+        if _conn is not None:
+            _conn.close()
+            _conn = None
 
 
 # ──------------------------- Facts (semantic memory) ──-------------------------
 
+
 def get_facts() -> list[str]:
-    """Returns all known facts, from most recent to oldest."""
-    if not _conn:
-        return []
-    rows = _conn.execute(
-        "SELECT content FROM facts ORDER BY updated DESC"
-    ).fetchall()
+    """Read shared legacy facts without exposing scoped notes."""
+    with _database() as connection:
+        rows = connection.execute(
+            "SELECT content FROM facts ORDER BY updated DESC, id DESC"
+        ).fetchall()
     return [r["content"] for r in rows]
 
 
@@ -131,65 +177,128 @@ def save_fact(content: str, source: str = "user"):
     Saves a fact.
     If a similar fact already exists (same beginning of the sentence), updates it.
     """
-    if not _conn or not content.strip():
+    if not content.strip():
         return
 
     # Look for an existing fact with the same first 30 chars
     key = content.strip()[:30].lower()
-    existing = _conn.execute(
-        "SELECT id FROM facts WHERE lower(substr(content,1,30)) = ?", (key,)
-    ).fetchone()
+    with _database() as connection:
+        existing = connection.execute(
+            "SELECT id FROM facts WHERE lower(substr(content,1,30)) = ?", (key,)
+        ).fetchone()
+        if existing:
+            connection.execute(
+                "UPDATE facts SET content=?, updated=datetime('now') WHERE id=?",
+                (content.strip(), existing["id"]),
+            )
+        else:
+            connection.execute(
+                "INSERT INTO facts (content, source) VALUES (?, ?)",
+                (content.strip(), source),
+            )
+    logging.getLogger(__name__).info("Persistent fact saved")
 
-    if existing:
-        _conn.execute(
-            "UPDATE facts SET content=?, updated=datetime('now') WHERE id=?",
-            (content.strip(), existing["id"])
+
+def _explicit_identity(satellite_id: int) -> int:
+    if type(satellite_id) is not int or not -(2**63) <= satellite_id < 2**63:
+        raise ValueError("Explicit memory identity must be a signed SQLite integer")
+    return satellite_id
+
+
+def _explicit_content(content: str) -> str:
+    if not isinstance(content, str) or not content.strip() or len(content.strip()) > MAX_NOTE_CHARACTERS:
+        raise ValueError("Explicit memory content must contain between 1 and 500 characters")
+    content = content.strip()
+    if any(ord(char) < 32 for char in content):
+        raise ValueError("Explicit memory content must not contain control characters")
+    return content
+
+
+def save_explicit_note(satellite_id: int, content: str) -> None:
+    identity = _explicit_identity(satellite_id)
+    content = _explicit_content(content)
+    updated = datetime.now(UTC).isoformat(timespec="microseconds")
+    with _database() as connection:
+        existing = connection.execute(
+            "SELECT id FROM explicit_notes WHERE satellite_id=? AND content=?", (identity, content),
+        ).fetchone()
+        if existing:
+            connection.execute("UPDATE explicit_notes SET updated=? WHERE id=?", (updated, existing["id"]))
+            return
+        count = connection.execute("SELECT count(*) FROM explicit_notes WHERE satellite_id=?", (identity,)).fetchone()[0]
+        if count >= MAX_NOTES_PER_IDENTITY:
+            raise ExplicitMemoryCapacityError("Explicit memory capacity reached")
+        connection.execute(
+            "INSERT INTO explicit_notes (content, satellite_id, updated) VALUES (?, ?, ?)", (content, identity, updated),
         )
-    else:
-        _conn.execute(
-            "INSERT INTO facts (content, source) VALUES (?, ?)",
-            (content.strip(), source)
+
+
+def list_explicit_notes(satellite_id: int) -> list[str]:
+    identity = _explicit_identity(satellite_id)
+    with _database() as connection:
+        rows = connection.execute(
+            "SELECT content FROM explicit_notes WHERE satellite_id=? ORDER BY updated DESC, id DESC LIMIT ?",
+            (identity, MAX_NOTES_PER_IDENTITY),
+        ).fetchall()
+    return [row["content"] for row in rows]
+
+
+def replace_explicit_note(satellite_id: int, content: str) -> bool:
+    identity = _explicit_identity(satellite_id)
+    content = _explicit_content(content)
+    with _database() as connection:
+        result = connection.execute(
+            "UPDATE explicit_notes SET content=?, updated=? WHERE satellite_id=? AND id="
+            "(SELECT id FROM explicit_notes WHERE satellite_id=? ORDER BY updated DESC, id DESC LIMIT 1)",
+            (content, datetime.now(UTC).isoformat(timespec="microseconds"), identity, identity),
         )
-    _conn.commit()
-    print(f"💾 Mémoire : '{content.strip()[:60]}'")
+    return result.rowcount == 1
+
+
+def forget_explicit_note(satellite_id: int) -> bool:
+    identity = _explicit_identity(satellite_id)
+    with _database() as connection:
+        result = connection.execute(
+            "DELETE FROM explicit_notes WHERE satellite_id=? AND id="
+            "(SELECT id FROM explicit_notes WHERE satellite_id=? ORDER BY updated DESC, id DESC LIMIT 1)",
+            (identity, identity),
+        )
+    return result.rowcount == 1
 
 
 def delete_fact(fact_id: int):
     """Deletes a fact by its ID."""
-    if _conn:
-        _conn.execute("DELETE FROM facts WHERE id=?", (fact_id,))
-        _conn.commit()
+    with _database() as connection:
+        connection.execute("DELETE FROM facts WHERE id=?", (fact_id,))
 
 
 def list_facts_with_ids() -> list[dict]:
     """For the admin endpoint /memory/facts."""
-    if not _conn:
-        return []
-    rows = _conn.execute(
-        "SELECT id, content, source, created FROM facts ORDER BY updated DESC"
-    ).fetchall()
+    with _database() as connection:
+        rows = connection.execute(
+            "SELECT id, content, source, created FROM facts ORDER BY updated DESC, id DESC"
+        ).fetchall()
     return [dict(r) for r in rows]
 
 
 # ──------------------------- History (persistent episodic memory) ──-------------------------
 
+
 def save_exchange(satellite_id: int, user_text: str, reply: str):
     """Saves an exchange in the database. Purges old ones beyond MAX_HISTORY."""
-    if not _conn:
-        return
-
     now = datetime.now().isoformat()
-    _conn.execute(
-        "INSERT INTO history (satellite_id, role, content, created) VALUES (?,?,?,?)",
-        (satellite_id, "user", user_text, now)
-    )
-    _conn.execute(
-        "INSERT INTO history (satellite_id, role, content, created) VALUES (?,?,?,?)",
-        (satellite_id, "assistant", reply, now)
-    )
-
-    # Keep only the last MAX_HISTORY exchanges (2 rows = 1 exchange)
-    _conn.execute("""
+    with _database() as connection:
+        connection.execute(
+            "INSERT INTO history (satellite_id, role, content, created) VALUES (?,?,?,?)",
+            (satellite_id, "user", user_text, now),
+        )
+        connection.execute(
+            "INSERT INTO history (satellite_id, role, content, created) VALUES (?,?,?,?)",
+            (satellite_id, "assistant", reply, now),
+        )
+        # Keep only this satellite's most recent complete exchanges.
+        connection.execute(
+            """
         DELETE FROM history
         WHERE satellite_id = ?
           AND id NOT IN (
@@ -198,30 +307,39 @@ def save_exchange(satellite_id: int, user_text: str, reply: str):
             ORDER BY id DESC
             LIMIT ?
           )
-    """, (satellite_id, satellite_id, MAX_HISTORY * 2))
-
-    _conn.commit()
+        """,
+            (satellite_id, satellite_id, MAX_HISTORY * 2),
+        )
 
 
 def get_history(satellite_id: int, limit: int = 6) -> list[dict]:
     """Returns the latest exchanges of a satellite in LLM message format."""
-    if not _conn:
+    if type(limit) is not int or limit < 0:
+        raise ValueError("History limit must be a non-negative integer")
+    if limit == 0:
         return []
-    rows = _conn.execute(
-        "SELECT role, content FROM history WHERE satellite_id=? ORDER BY id DESC LIMIT ?",
-        (satellite_id, limit * 2)
-    ).fetchall()
+    with _database() as connection:
+        rows = connection.execute(
+            "SELECT role, content FROM history WHERE satellite_id=? ORDER BY id DESC LIMIT ?",
+            (satellite_id, min(limit, MAX_HISTORY) * 2),
+        ).fetchall()
     # Restore chronological order
     return [{"role": r["role"], "content": r["content"]} for r in reversed(rows)]
 
+
+def clear_history(satellite_id: int):
+    """Delete only the explicitly selected conversation."""
+    with _database() as connection:
+        connection.execute("DELETE FROM history WHERE satellite_id=?", (satellite_id,))
 
 
 # ──------------------------- Stats and automatic adaptation ──-------------------------
 
 # Learning thresholds
-LEARN_THRESHOLD_CITY    = 5   # number of times a city is requested → default city
-LEARN_THRESHOLD_HABIT   = 10  # number of times an action is repeated → habit noted
+LEARN_THRESHOLD_CITY = 5  # number of times a city is requested → default city
+LEARN_THRESHOLD_HABIT = 10  # number of times an action is repeated → habit noted
 LEARN_THRESHOLD_SUGGEST = 20  # number of times → proactive suggestion in the prompt
+
 
 def _get_intent_patterns() -> dict:
     """Returns intent patterns from LANG config. Empty dict if unavailable."""
@@ -250,14 +368,14 @@ def detect_intent(text: str) -> tuple[str, str]:
     e.g.: "Quelle est la météo à Genève ?" → ("météo", "météo genève")
     """
     import re
+
     lower = text.lower().strip()
     clean = re.sub(r"[?!.,;:]", "", lower).strip()
     stop_words = _get_stop_words()
 
     for intent, keywords in _get_intent_patterns().items():
         if any(kw in clean for kw in keywords):
-            words = [w for w in clean.split()
-                     if len(w) > 3 and w not in stop_words]
+            words = [w for w in clean.split() if len(w) > 3 and w not in stop_words]
             canonical = intent + " " + " ".join(words[:3])
             return intent, canonical.strip()
 
@@ -270,39 +388,40 @@ def track_query(text: str, extra: dict | None = None):
     Increments the counter if the canonical already exists.
     Called from server.py on each request.
     """
-    if not _conn or not text.strip():
+    if not text.strip():
         return
     import json
+
     intent, canonical = detect_intent(text)
     extra_json = json.dumps(extra or {}, ensure_ascii=False)
 
-    existing = _conn.execute(
-        "SELECT id, count FROM query_stats WHERE canonical = ?", (canonical,)
-    ).fetchone()
-
-    if existing:
-        _conn.execute(
-            "UPDATE query_stats SET count = count + 1, "
-            "last_seen = datetime('now'), extra = ? WHERE id = ?",
-            (extra_json, existing["id"])
-        )
-    else:
-        _conn.execute(
-            "INSERT INTO query_stats (intent, canonical, count, extra) VALUES (?,?,1,?)",
-            (intent, canonical, extra_json)
-        )
-    _conn.commit()
+    with _database() as connection:
+        existing = connection.execute(
+            "SELECT id, count FROM query_stats WHERE canonical = ?", (canonical,)
+        ).fetchone()
+        if existing:
+            connection.execute(
+                "UPDATE query_stats SET count = count + 1, "
+                "last_seen = datetime('now'), extra = ? WHERE id = ?",
+                (extra_json, existing["id"]),
+            )
+        else:
+            connection.execute(
+                "INSERT INTO query_stats (intent, canonical, count, extra) VALUES (?,?,1,?)",
+                (intent, canonical, extra_json),
+            )
 
 
 def get_stats(limit: int = 20) -> list[dict]:
     """Returns the most frequent queries — for the admin endpoint."""
-    if not _conn:
-        return []
-    rows = _conn.execute(
-        "SELECT intent, canonical, count, last_seen FROM query_stats "
-        "ORDER BY count DESC LIMIT ?",
-        (limit,)
-    ).fetchall()
+    if type(limit) is not int or limit < 0:
+        raise ValueError("Statistics limit must be a non-negative integer")
+    with _database() as connection:
+        rows = connection.execute(
+            "SELECT intent, canonical, count, last_seen FROM query_stats "
+            "ORDER BY count DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -313,51 +432,66 @@ def build_adaptive_context() -> str:
     All text comes from LANG config (multilingual).
     Returns empty string if LANG not available.
     """
-    if not _conn:
-        return ""
-
     lang = _get_lang()
     if not lang or not hasattr(lang, "_d"):
         return ""
 
-    rows = _conn.execute(
-        "SELECT intent, canonical, count FROM query_stats "
-        "WHERE count >= ? ORDER BY count DESC LIMIT 10",
-        (LEARN_THRESHOLD_HABIT,)
-    ).fetchall()
+    with _database() as connection:
+        rows = connection.execute(
+            "SELECT intent, canonical, count FROM query_stats "
+            "WHERE count >= ? ORDER BY count DESC LIMIT 10",
+            (LEARN_THRESHOLD_HABIT,),
+        ).fetchall()
 
     if not rows:
         return ""
 
     # Keys for weather/light/question intents — from LANG config
-    weather_key  = lang._d.get("intent_weather_key",  "")
-    light_key    = lang._d.get("intent_light_key",    "")
+    weather_key = lang._d.get("intent_weather_key", "")
+    light_key = lang._d.get("intent_light_key", "")
     question_key = lang._d.get("intent_question_key", "")
 
     # Message templates — from LANG config
-    tpl_weather  = lang._d.get("memory_habit_weather",  "")
-    tpl_action   = lang._d.get("memory_habit_action",   "")
+    tpl_weather = lang._d.get("memory_habit_weather", "")
+    tpl_action = lang._d.get("memory_habit_action", "")
     tpl_question = lang._d.get("memory_habit_question", "")
-    header       = lang._d.get("memory_habits_header",  "")
+    header = lang._d.get("memory_habits_header", "")
 
     if not header:
         return ""
 
     lines = []
     for row in rows:
-        intent    = row["intent"]
+        intent = row["intent"]
         canonical = row["canonical"]
-        count     = row["count"]
+        count = row["count"]
 
-        if weather_key and intent == weather_key and count >= LEARN_THRESHOLD_CITY and tpl_weather:
+        if (
+            weather_key
+            and intent == weather_key
+            and count >= LEARN_THRESHOLD_CITY
+            and tpl_weather
+        ):
             words = canonical.replace(weather_key, "").strip().split()
             if words:
-                lines.append(tpl_weather.format(city=words[0].capitalize(), count=count))
+                lines.append(
+                    tpl_weather.format(city=words[0].capitalize(), count=count)
+                )
 
-        elif light_key and intent == light_key and count >= LEARN_THRESHOLD_HABIT and tpl_action:
+        elif (
+            light_key
+            and intent == light_key
+            and count >= LEARN_THRESHOLD_HABIT
+            and tpl_action
+        ):
             lines.append(tpl_action.format(canonical=canonical, count=count))
 
-        elif question_key and intent == question_key and count >= LEARN_THRESHOLD_HABIT and tpl_question:
+        elif (
+            question_key
+            and intent == question_key
+            and count >= LEARN_THRESHOLD_HABIT
+            and tpl_question
+        ):
             lines.append(tpl_question.format(canonical=canonical, count=count))
 
     if not lines:
@@ -366,17 +500,19 @@ def build_adaptive_context() -> str:
     return "\n" + header + "\n" + "\n".join(lines) + "\n"
 
 
-def build_memory_context() -> str:
-    """
-    Builds the complete memory block injected into the system prompt:
-      - Memorized facts (what the user explicitly stated)
-      - Learned habits (automatically detected patterns)
-    Returns empty string if nothing is known or LANG not available.
-    """
-    lang  = _get_lang()
+def build_memory_context(satellite_id: int | None = None) -> str:
+    """Include recent notes only for their identity and exclude unverified model facts."""
+    lang = _get_lang()
     parts = []
 
-    facts = get_facts()
+    with _database() as connection:
+        rows = connection.execute(
+            "SELECT content FROM facts WHERE source IS NULL OR "
+            "source != 'auto' ORDER BY updated DESC, id DESC"
+        ).fetchall()
+    facts = [row["content"] for row in rows]
+    if satellite_id is not None:
+        facts = list_explicit_notes(satellite_id)[:5] + facts
     if facts and lang and hasattr(lang, "_d"):
         header = lang._d.get("memory_facts_header", "")
         if header:
@@ -392,7 +528,8 @@ def build_memory_context() -> str:
     return "\n" + "\n\n".join(parts) + "\n"
 
 
-#──------------------------- Automatic fact extraction from exchanges -------------------------
+# ──------------------------- Automatic fact extraction from exchanges -------------------------
+
 
 def _get_fact_triggers() -> list[str]:
     """Returns fact triggers from LANG config. Empty list if unavailable."""
@@ -405,9 +542,6 @@ def _get_fact_triggers() -> list[str]:
 
 
 def maybe_extract_fact(user_text: str) -> bool:
-    """
-    Returns True if the user text contains information to memorize.
-    server.py can then ask the LLM to rephrase the fact before saving it.
-    """
+    """Retain legacy trigger detection without authorizing a persistent write."""
     lower = user_text.lower()
     return any(trigger in lower for trigger in _get_fact_triggers())

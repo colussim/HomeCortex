@@ -7,7 +7,39 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
-No unreleased changes.
+### Added
+
+- Reproducible Python qualification with pinned analyzers, native rule fixtures,
+  explicit Git comparison revisions, coverage and duplication thresholds, local
+  evidence retention and a matching GitHub Actions job.
+- `/ready` endpoint reporting whether STT, LLM and TTS are loaded (503 until ready);
+  `/health` now also exposes a `ready` flag.
+- Background warm-up of Whisper, the LLM and the TTS voice at startup, so the first
+  voice command no longer pays the model-loading cost.
+- Per-request timing traces (`services/telemetry.py`): STT, LLM, Home Assistant and tool
+  durations stored in `data/traces.db` (30 days), served by `GET /traces` and
+  `GET /traces/stats` (admin token).
+- Control Plane log viewer can show the error stream (`core.error.log`).
+
+### Changed
+
+- The macOS Core LaunchAgent now sets `HOMECORTEX_BIND` (default `0.0.0.0`, override with
+  `HOMECORTEX_BIND=127.0.0.1 ./install.sh`) and `PYTHONUNBUFFERED=1`.
+- Kira Core listens on `server.port` from `config/kira.yaml`.
+- Ollama calls use `llm.ollama_keep_alive` from `config/kira.yaml`, a client timeout
+  (`llm.timeout`, default 60 s) and thread-safe lazy backend loading.
+- The Control Plane log stream starts with the last 64 KB instead of the whole file.
+
+### Fixed
+
+- Python backend and scheduler type mismatches, diagnostic error disclosure,
+  benchmark cache ownership checks and benchmark SQLite connection cleanup.
+- Announcement synthesis and satellite HTTP transport now leave the request
+  event loop through the bounded scheduler.
+- Core was unreachable from the LAN after the loopback-by-default change on macOS.
+- The Control Plane Stop button had no effect (KeepAlive respawned the service); it now
+  unloads the LaunchAgent and Start/Restart load it again.
+- Core and Control Plane log files are copy-truncated above 20 MB.
 
 ## [1.2.1] - 2026-07-29
 

@@ -10,7 +10,11 @@
   </array>
   <key>WorkingDirectory</key><string>__INSTALL_ROOT__</string>
   <key>EnvironmentVariables</key>
-  <dict><key>HOME_CORTEX_ROOT</key><string>__INSTALL_ROOT__</string></dict>
+  <dict>
+    <key>HOME_CORTEX_ROOT</key><string>__INSTALL_ROOT__</string>
+    <key>HOMECORTEX_BIND</key><string>__BIND_ADDR__</string>
+    <key>PYTHONUNBUFFERED</key><string>1</string>
+  </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardOutPath</key><string>__INSTALL_ROOT__/logs/core.log</string>

@@ -1,0 +1,73 @@
+# Author: Emmanuel COLUSSI
+# Copyright (c) 2026 Emmanuel COLUSSI
+# SPDX-License-Identifier: MIT
+{
+    admin off
+    persist_config off
+    auto_https disable_redirects
+    skip_install_trust
+    storage file_system "{$HOMECORTEX_TLS_STORAGE}"
+    servers {
+        protocols h1 h2
+        max_header_size 16KB
+        timeouts {
+            read_header 5s
+            read_body 15s
+            write 75s
+            idle 60s
+        }
+    }
+}
+
+(core_backend) {
+    reverse_proxy 127.0.0.1:8000 {
+        flush_interval -1
+        transport http {
+            dial_timeout 2s
+            response_header_timeout 70s
+            read_timeout 70s
+            write_timeout 15s
+        }
+    }
+}
+
+https://{$HOMECORTEX_TLS_ADDRESS} {
+    bind {$HOMECORTEX_TLS_BIND}
+    tls internal {
+        protocols tls1.2 tls1.3
+    }
+
+    @health {
+        method GET
+        path /health
+    }
+    handle @health {
+        import core_backend
+    }
+
+    @transcribe {
+        method POST
+        path /transcribe
+    }
+    handle @transcribe {
+        request_body {
+            max_size 512KB
+        }
+        import core_backend
+    }
+
+    @tts {
+        method POST
+        path /tts
+    }
+    handle @tts {
+        request_body {
+            max_size 16KB
+        }
+        import core_backend
+    }
+
+    handle {
+        respond 404
+    }
+}

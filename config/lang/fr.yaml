@@ -4,6 +4,7 @@
 # ══════════════════════════════════════════════════════════════════════════════
 
 language: fr
+wake_only_prefixes: ["hey", "hé", "salut", "bonjour"]
 language_name: "Français"
 
 # ── Mots-clés Whisper hint (base) ─────────────────────────────────────────────
@@ -31,6 +32,41 @@ ha_action_verbs:
   - "baisse"
   - "pousse"
   - "tire"
+  - "allumer"
+  - "éteindre"
+  - "eteindre"
+  - "ouvrir"
+  - "fermer"
+  - "régler"
+  - "regler"
+  - "mettre"
+  - "couper"
+  - "activer"
+  - "désactiver"
+  - "desactiver"
+  - "monter"
+  - "baisser"
+
+ha_command_prefixes:
+  - "s'il te plaît"
+  - "s'il vous plaît"
+  - "peux-tu"
+  - "pouvez-vous"
+  - "pourrais-tu"
+  - "pourriez-vous"
+  - "tu peux"
+  - "vous pouvez"
+ha_command_negations: ["ne", "n", "pas", "jamais"]
+ha_command_question_markers: ["pourquoi", "à ton avis", "faut il", "devrait on", "est ce", "t on", "t il", "t elle", "explique"]
+ha_lights_on_verbs: ["allume", "allumer", "active", "activer"]
+ha_lights_off_verbs: ["éteins", "eteins", "éteint", "eteint", "eteind", "éteinds", "éteindre", "eteindre", "coupe", "couper", "désactive", "desactive", "désactiver", "desactiver"]
+thinking_response: "Je réfléchis."
+ha_uncertain_action_prefixes: ["lune", "l'impe"]
+ha_generic_targets: ["lampe", "lampes", "lumière", "lumières", "volet", "volets", "store", "stores", "prise", "prises", "chauffage", "clim"]
+ha_target_articles: ["le", "la", "les", "l'", "un", "une"]
+ha_named_action_completed: "C'est fait."
+ha_named_action_failed: "Je n'ai pas pu commander cette lampe."
+ha_missing_action_reply: "Je n'ai pas entendu l'action. Répète la commande complète."
 
 # ── Mots-clés heure/date ──────────────────────────────────────────────────────
 time_keywords:
@@ -537,3 +573,32 @@ ddg_locale:           "fr-fr"
 search_timeout:       "La recherche a pris trop de temps, veuillez réessayer."
 search_error:         "Impossible d'effectuer la recherche : {error}"
 search_not_found:     "Je n'ai pas trouvé d'information sur {query}."
+
+explicit_memory:
+  remember:
+  - retiens que
+  - souviens-toi que
+  - note que
+  - mémorise que
+  - memorise que
+  replace:
+  - corrige mon dernier souvenir
+  - remplace mon dernier souvenir par
+  recall:
+  - qu'as-tu retenu ici
+  - qu'as-tu retenu
+  - quels souvenirs as-tu retenus ici
+  - rappelle mes souvenirs
+  forget:
+  - oublie mon dernier souvenir
+  - efface mon dernier souvenir
+  saved: C'est noté pour nos échanges ici.
+  replaced: J'ai corrigé le dernier souvenir retenu ici.
+  forgotten: J'ai oublié le dernier souvenir retenu ici.
+  empty: Je n'ai aucun souvenir explicite de nos échanges ici.
+  invalid: Donne un souvenir non vide de 500 caractères maximum, sur une seule ligne.
+  full: La mémoire ici est pleine. Dis « Oublie mon dernier souvenir » avant d'en ajouter un autre.
+  failed: Je n'ai pas pu modifier ou lire la mémoire. Réessaie plus tard.
+  recalled: 'Voici les souvenirs les plus récents que tu m''as demandé de retenir ici :
+
+    {items}'

@@ -1,0 +1,211 @@
+# Author: Emmanuel COLUSSI
+# Copyright (c) 2026 Emmanuel COLUSSI
+# SPDX-License-Identifier: MIT
+"""Exercise Ollama startup and residency without loading models or credentials."""
+
+import copy
+import importlib.util
+import os
+import sys
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, mock_open, patch
+
+CONFIG = {
+    "llm": {
+        "backend": "ollama",
+        "model": "configured-model",
+        "temperature": 0.7,
+        "top_p": 0.9,
+        "repeat_penalty": 1.1,
+        "context_size": 4096,
+        "num_predict": 50,
+        "ollama_keep_alive": -1,
+    }
+}
+
+
+def load_backend(config=None):
+    config = copy.deepcopy(CONFIG if config is None else config)
+    sdk = Mock()
+    dependencies = {
+        "dotenv": types.SimpleNamespace(load_dotenv=lambda: None),
+        "yaml": types.SimpleNamespace(safe_load=lambda _: config),
+        "ollama": sdk,
+    }
+    spec = importlib.util.spec_from_file_location(
+        "isolated_llm", Path(__file__).parents[1] / "backends/llm.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    with (
+        patch.dict(sys.modules, dependencies),
+        patch("builtins.open", mock_open(read_data="synthetic config")),
+        patch("os.path.exists", return_value=True),
+    ):
+        spec.loader.exec_module(module)
+        if config["llm"]["backend"] == "ollama":
+            module._backend_instance = module._OllamaBackend()
+    return module, sdk
+
+
+class ResidencyTests(unittest.TestCase):
+    def test_preload_matches_chat_model_context_and_residency(self):
+        with patch.dict(os.environ, {"LLM_MODEL": "obsolete-environment-model"}):
+            module, sdk = load_backend()
+            self.assertTrue(module.warmup())
+        sdk.Client.assert_called_once_with(timeout=60)
+        sdk.Client.return_value.generate.assert_called_once_with(
+            model="configured-model",
+            prompt="",
+            stream=False,
+            keep_alive=-1,
+            options={"num_ctx": 4096},
+        )
+
+    def test_preload_propagates_provider_failure(self):
+        module, sdk = load_backend()
+        sdk.Client.return_value.generate.side_effect = RuntimeError("unavailable")
+        with self.assertRaises(RuntimeError):
+            module.warmup()
+
+    def test_prompt_preload_evaluates_real_prefix_and_tools_without_executing_results(
+        self,
+    ):
+        module, sdk = load_backend()
+        messages = [{"role": "system", "content": "synthetic stable prefix"}]
+        tools = [{"type": "function", "function": {"name": "forbidden_tool"}}]
+        self.assertTrue(module.warmup(messages=messages, tools=tools))
+        sdk.Client.return_value.chat.assert_called_once_with(
+            model="configured-model",
+            messages=messages,
+            tools=tools,
+            stream=False,
+            keep_alive=-1,
+            options={"num_ctx": 4096, "num_predict": 1, "temperature": 0},
+        )
+        sdk.Client.return_value.generate.assert_not_called()
+
+    def test_other_backends_are_not_preloaded_via_ollama(self):
+        for backend in ["openai", "llama_cpp"]:
+            with self.subTest(backend=backend):
+                config = copy.deepcopy(CONFIG)
+                config["llm"]["backend"] = backend
+                module, sdk = load_backend(config)
+                with patch.object(module, "_load_backend") as loader:
+                    self.assertFalse(module.warmup())
+                    loader.assert_not_called()
+                sdk.Client.assert_not_called()
+
+    def test_chat_preserves_tools_and_pins_residency(self):
+        module, sdk = load_backend()
+        call = {"function": {"name": "synthetic_tool", "arguments": {}}}
+        response = type("ToolResponse", (dict,), {})(message={"content": ""})
+        response.message = types.SimpleNamespace(tool_calls=[call])
+        sdk.chat.return_value = response
+        messages = [{"role": "user", "content": "synthetic request"}]
+        tools = [{"type": "function", "function": {"name": "synthetic_tool"}}]
+        result = module.chat(messages, tools)
+        self.assertEqual(result["tool_calls"], [call])
+        self.assertIs(result["raw"], response)
+        self.assertEqual(result["content"], "")
+        kwargs = sdk.chat.call_args.kwargs
+        self.assertIs(kwargs["messages"], messages)
+        self.assertIs(kwargs["tools"], tools)
+        self.assertEqual(kwargs["model"], "configured-model")
+        self.assertEqual(kwargs["keep_alive"], -1)
+        self.assertEqual(kwargs["options"]["num_ctx"], 4096)
+        self.assertEqual(kwargs["options"]["num_predict"], 50)
+
+    def test_tool_reformulation_uses_same_residency(self):
+        module, sdk = load_backend()
+        sdk.chat.return_value = {"message": {"content": "  synthetic reply  "}}
+        messages = [{"role": "tool", "content": "synthetic result"}]
+        reply = module._backend_instance.chat_with_tool_result(
+            messages, "synthetic_tool", "synthetic result"
+        )
+        self.assertEqual(reply, "synthetic reply")
+        self.assertEqual(sdk.chat.call_args.kwargs["keep_alive"], -1)
+        self.assertEqual(sdk.chat.call_args.kwargs["options"]["num_ctx"], 4096)
+
+    def test_zero_and_positive_residency_are_honored_on_every_call(self):
+        for seconds in [0, 120]:
+            with self.subTest(seconds=seconds):
+                config = copy.deepcopy(CONFIG)
+                config["llm"]["ollama_keep_alive"] = seconds
+                module, sdk = load_backend(config)
+                sdk.chat.return_value = {"message": {"content": "5"}}
+                module.warmup()
+                module.chat([])
+                module._backend_instance.chat_with_tool_result([], "", "")
+                self.assertEqual(
+                    sdk.Client.return_value.generate.call_args.kwargs["keep_alive"],
+                    seconds,
+                )
+                self.assertEqual(
+                    [call.kwargs["keep_alive"] for call in sdk.chat.call_args_list],
+                    [seconds, seconds],
+                )
+
+    def test_missing_residency_retains_permanent_preload_default(self):
+        config = copy.deepcopy(CONFIG)
+        del config["llm"]["ollama_keep_alive"]
+        module, _ = load_backend(config)
+        self.assertEqual(module.LLM_KEEP_ALIVE, -1)
+
+    def test_invalid_residency_fails_before_any_provider_request(self):
+        for value in [True, False, -2, 1.5, "-1", "5m", None]:
+            with self.subTest(value=value):
+                config = copy.deepcopy(CONFIG)
+                config["llm"]["ollama_keep_alive"] = value
+                with self.assertRaisesRegex(ValueError, "ollama_keep_alive"):
+                    load_backend(config)
+
+    def test_thinking_selection_matches_all_inference_paths(self):
+        for thinking in [False, True]:
+            with self.subTest(thinking=thinking):
+                config = copy.deepcopy(CONFIG)
+                config["llm"]["ollama_think"] = thinking
+                module, sdk = load_backend(config)
+                sdk.chat.return_value = {"message": {"content": "Synthetic answer"}}
+                module.warmup()
+                module.warmup(messages=[{"role": "user", "content": "."}])
+                module.chat([])
+                module._backend_instance.chat_with_tool_result([], "", "")
+                requests = [
+                    sdk.Client.return_value.generate.call_args,
+                    sdk.Client.return_value.chat.call_args,
+                    *sdk.chat.call_args_list,
+                ]
+                self.assertEqual(len(requests), 4)
+                for request in requests:
+                    self.assertIs(request.kwargs["think"], thinking)
+                    self.assertEqual(request.kwargs["keep_alive"], -1)
+                    self.assertEqual(request.kwargs["options"]["num_ctx"], 4096)
+
+    def test_absent_or_null_thinking_preserves_provider_default(self):
+        for explicit_null in [False, True]:
+            with self.subTest(explicit_null=explicit_null):
+                config = copy.deepcopy(CONFIG)
+                if explicit_null:
+                    config["llm"]["ollama_think"] = None
+                module, sdk = load_backend(config)
+                sdk.chat.return_value = {"message": {"content": "Synthetic answer"}}
+                module.chat([])
+                module.warmup()
+                self.assertNotIn("think", sdk.chat.call_args.kwargs)
+                self.assertNotIn(
+                    "think", sdk.Client.return_value.generate.call_args.kwargs
+                )
+
+    def test_invalid_thinking_fails_before_provider_access(self):
+        for value in [0, 1, "false", "true", "low", [], {}]:
+            with self.subTest(value=value):
+                config = copy.deepcopy(CONFIG)
+                config["llm"]["ollama_think"] = value
+                with self.assertRaisesRegex(ValueError, "ollama_think"):
+                    load_backend(config)
+
+
+if __name__ == "__main__":
+    unittest.main()

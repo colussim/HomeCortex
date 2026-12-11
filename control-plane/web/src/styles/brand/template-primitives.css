@@ -1,0 +1,63 @@
+/* Author: Emmanuel COLUSSI */
+:is(
+    [data-oa-theme="lagon-electrique"],
+    [data-oa-theme="cerise-orbitale"],
+    [data-oa-theme="bleu-solaire"]
+  )
+  .oa-button--primary:hover {
+  background: var(--oa-mint-hover);
+  border-color: var(--oa-mint-hover);
+}
+:is(
+    [data-oa-theme="lagon-electrique"],
+    [data-oa-theme="cerise-orbitale"],
+    [data-oa-theme="bleu-solaire"]
+  )
+  .oa-editorial-title {
+  font-weight: 650;
+  font-optical-sizing: auto;
+  line-height: 1.1;
+}
+:is(
+    [data-oa-theme="lagon-electrique"],
+    [data-oa-theme="cerise-orbitale"],
+    [data-oa-theme="bleu-solaire"]
+  )
+  .oa-editorial-title
+  em {
+  font-style: normal;
+  color: var(--oa-mint);
+}
+
+[data-oa-theme="cobalt-editorial"] .oa-button {
+  font-family: var(--oa-font-mono);
+  font-weight: 500;
+}
+
+[data-oa-theme="cobalt-editorial"] .oa-button--primary {
+  background: var(--oa-button-primary-bg);
+  border-color: var(--oa-button-primary-bg);
+  color: var(--oa-button-primary-text);
+}
+
+[data-oa-theme="cobalt-editorial"] .oa-button--primary:hover {
+  background: var(--oa-button-primary-hover);
+  border-color: var(--oa-button-primary-hover);
+  box-shadow: none;
+}
+
+[data-oa-theme="cobalt-editorial"] .oa-editorial-title {
+  font-weight: 400;
+  line-height: 1.05;
+}
+
+[data-oa-theme="cobalt-editorial"] .oa-editorial-title em {
+  color: var(--oa-mint);
+  font-style: normal;
+}
+
+[data-oa-theme="cobalt-editorial"] .oa-kicker {
+  font-family: var(--oa-font-mono);
+  font-weight: 400;
+}
+

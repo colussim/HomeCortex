@@ -1,0 +1,218 @@
+{
+  "$schema": "https://design-tokens.github.io/community-group/format/",
+  "name": "Cobalt éditorial",
+  "version": "1.0.0",
+  "extends": "./design-tokens.json",
+  "theme": {
+    "id": "cobalt-editorial",
+    "name": "Cobalt éditorial",
+    "description": "Bleu nuit, cobalt et blanc éditorial, inspirés du site Sonar.",
+    "colorMode": "dark",
+    "fonts": "Georgia + Manrope",
+    "swatches": [
+      "#071523",
+      "#126ED3",
+      "#80ABFF",
+      "#E9EBF0",
+      "#152B42"
+    ]
+  },
+  "tokens": {
+    "bg-canvas": {
+      "$type": "color",
+      "$value": "#071523"
+    },
+    "bg-elevated": {
+      "$type": "color",
+      "$value": "#152B42"
+    },
+    "bg-overlay": {
+      "$type": "color",
+      "$value": "#031426CC"
+    },
+    "bg-surface": {
+      "$type": "color",
+      "$value": "#0E2033"
+    },
+    "border": {
+      "$type": "color",
+      "$value": "#71869E"
+    },
+    "border-strong": {
+      "$type": "color",
+      "$value": "#91A4BA"
+    },
+    "border-subtle": {
+      "$type": "color",
+      "$value": "#293F56"
+    },
+    "brand-cobalt": {
+      "$type": "color",
+      "$value": "#126ED3"
+    },
+    "brand-rule-style": {
+      "$type": "string",
+      "$value": "dashed"
+    },
+    "button-primary-bg": {
+      "$type": "color",
+      "$value": "#E9EBF0"
+    },
+    "button-primary-hover": {
+      "$type": "color",
+      "$value": "#FFFFFF"
+    },
+    "button-primary-text": {
+      "$type": "color",
+      "$value": "#071523"
+    },
+    "critical": {
+      "$type": "color",
+      "$value": "#FF929B"
+    },
+    "critical-muted": {
+      "$type": "color",
+      "$value": "#472A38"
+    },
+    "diagram-dot": {
+      "$type": "color",
+      "$value": "#293F56"
+    },
+    "flow-error": {
+      "$type": "color",
+      "$value": "#472A38"
+    },
+    "flow-input": {
+      "$type": "color",
+      "$value": "#163958"
+    },
+    "flow-output": {
+      "$type": "color",
+      "$value": "#193F3A"
+    },
+    "flow-rule": {
+      "$type": "color",
+      "$value": "#302D50"
+    },
+    "flow-transform": {
+      "$type": "color",
+      "$value": "#41351E"
+    },
+    "font-editorial": {
+      "$type": "string",
+      "$value": "Georgia, \"Times New Roman\", serif"
+    },
+    "font-mono": {
+      "$type": "string",
+      "$value": "ui-monospace, \"SFMono-Regular\", Consolas, monospace"
+    },
+    "font-ui": {
+      "$type": "string",
+      "$value": "\"Manrope\", system-ui, sans-serif"
+    },
+    "glow-mint": {
+      "$type": "string",
+      "$value": "0 0 0 3px #80ABFF26"
+    },
+    "glow-violet": {
+      "$type": "string",
+      "$value": "0 0 0 3px #B9ACF526"
+    },
+    "mint": {
+      "$type": "color",
+      "$value": "#80ABFF"
+    },
+    "mint-hover": {
+      "$type": "color",
+      "$value": "#ADC8FF"
+    },
+    "mint-muted": {
+      "$type": "color",
+      "$value": "#163958"
+    },
+    "radius-md": {
+      "$type": "dimension",
+      "$value": "4px"
+    },
+    "radius-sm": {
+      "$type": "dimension",
+      "$value": "0px"
+    },
+    "selection-bg": {
+      "$type": "color",
+      "$value": "#163958"
+    },
+    "selection-border": {
+      "$type": "color",
+      "$value": "#80ABFF"
+    },
+    "selection-marker": {
+      "$type": "color",
+      "$value": "#80ABFF"
+    },
+    "selection-text": {
+      "$type": "color",
+      "$value": "#E9EBF0"
+    },
+    "shadow-1": {
+      "$type": "string",
+      "$value": "0 4px 16px #00000026"
+    },
+    "shadow-2": {
+      "$type": "string",
+      "$value": "0 16px 48px #00000052"
+    },
+    "sidebar-accent": {
+      "$type": "color",
+      "$value": "#80ABFF"
+    },
+    "sidebar-bg": {
+      "$type": "color",
+      "$value": "#071523"
+    },
+    "sidebar-border": {
+      "$type": "color",
+      "$value": "#293F56"
+    },
+    "sidebar-secondary": {
+      "$type": "color",
+      "$value": "#B0BFD0"
+    },
+    "sidebar-text": {
+      "$type": "color",
+      "$value": "#E9EBF0"
+    },
+    "text-inverse": {
+      "$type": "color",
+      "$value": "#071523"
+    },
+    "text-muted": {
+      "$type": "color",
+      "$value": "#A4B5C8"
+    },
+    "text-primary": {
+      "$type": "color",
+      "$value": "#E9EBF0"
+    },
+    "text-secondary": {
+      "$type": "color",
+      "$value": "#B0BFD0"
+    },
+    "violet": {
+      "$type": "color",
+      "$value": "#B9ACF5"
+    },
+    "violet-muted": {
+      "$type": "color",
+      "$value": "#302D50"
+    },
+    "warning": {
+      "$type": "color",
+      "$value": "#F5C76D"
+    },
+    "warning-muted": {
+      "$type": "color",
+      "$value": "#41351E"
+    }
+  }
+}

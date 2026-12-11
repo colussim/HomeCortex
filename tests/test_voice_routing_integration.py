@@ -1,0 +1,687 @@
+# Author: Emmanuel COLUSSI
+# Copyright (c) 2026 Emmanuel COLUSSI
+# SPDX-License-Identifier: MIT
+"""Exercise authenticated voice routing with model and household boundaries injected."""
+
+import asyncio
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+import threading
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, Mock, patch
+
+import httpx
+import yaml
+
+
+def load_server():
+    backends = types.ModuleType("backends")
+    backends.__path__ = []
+    backends.llm = Mock()
+    backends.llm.backend_name.return_value = "ollama"
+    backends.memory = Mock()
+    backends.memory.build_memory_context.return_value = ""
+    backends.memory.get_history.return_value = []
+    backends.memory.maybe_extract_fact.return_value = False
+    backends.stt = Mock()
+    backends.tts = Mock()
+    entities = types.SimpleNamespace(
+        load_ha_entities=lambda **_kwargs: [],
+        get_entity_id_map=dict,
+        get_alias_map=dict,
+        get_room_entity_map=dict,
+    )
+    dependencies = {
+        "backends": backends,
+        "requests": Mock(),
+        "uvicorn": Mock(),
+        "dotenv": types.SimpleNamespace(load_dotenv=lambda: None),
+        "ollama": types.SimpleNamespace(ResponseError=RuntimeError),
+        "services.ha_entities_loader": entities,
+        **{
+            "services." + name: types.SimpleNamespace(run=Mock())
+            for name in ["get_weather", "get_ha_state", "web_search"]
+        },
+    }
+    spec = importlib.util.spec_from_file_location(
+        "isolated_voice_server",
+        Path(os.environ.get("HOMECORTEX_TEST_SERVER", Path(__file__).parents[1] / "server.py")),
+    )
+    server = importlib.util.module_from_spec(spec)
+    with (
+        patch.dict(sys.modules, dependencies),
+        patch.dict(
+            os.environ,
+            {
+                "LANGUAGE": "fr",
+                "KIRA_API_TOKEN": "synthetic_admin",
+                "HA_TOKEN": "synthetic_ha",
+                "HA_URL": "https://homeassistant.invalid/api",
+            },
+        ),
+        patch("atexit.register"),
+        contextlib.redirect_stdout(io.StringIO()),
+        contextlib.redirect_stderr(io.StringIO()),
+    ):
+        spec.loader.exec_module(server)
+    server.HA_ALIAS_MAP = {}
+    server.ROOM_LIGHT_GROUPS = {}
+    server.SATELLITES_TABLE = {
+        "synthetic_one": {"id": -1001, "room": "diagnostic", "location": "test"},
+        "synthetic_two": {"id": -1002, "room": "diagnostic", "location": "test"},
+    }
+    server.original_ask_home_assistant = server.ask_home_assistant
+    server.ask_home_assistant = Mock(
+        return_value={"success": True, "speech": "Synthetic completed command"}
+    )
+    return server
+
+
+class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_announcements_reject_empty_admin_configuration_and_invalid_input_before_work(self):
+        self.server.API_TOKEN = ""
+        response = await self.client.post("/alert", json={"text": "Synthetic"})
+        self.assertEqual(response.status_code, 403)
+        self.server.API_TOKEN = "synthetic-admin"
+        for body in ([], {"text": False}, {"text": "Synthetic", "room": []},
+                     {"text": "Synthetic", "satellite_ip": []}):
+            response = await self.client.post("/alert", headers={"X-Token": "synthetic-admin"}, json=body)
+            self.assertEqual(response.status_code, 400)
+        self.server.tts_backend.synthesize.assert_not_called()
+        self.server.requests.post.assert_not_called()
+
+    async def test_announcement_synthesis_and_transport_leave_the_event_loop(self):
+        self.server.API_TOKEN = "synthetic-admin"
+        loop_thread = threading.get_ident()
+        observed = []
+
+        def synthesize(text):
+            observed.append(("synthesis", threading.get_ident()))
+            return b"synthetic audio"
+
+        def post(*args, **kwargs):
+            observed.append(("transport", threading.get_ident()))
+            self.assertEqual(kwargs["data"], b"synthetic audio")
+            return types.SimpleNamespace(status_code=200)
+
+        self.server.tts_backend.synthesize.side_effect = synthesize
+        self.server.requests.post.side_effect = post
+        response = await self.client.post(
+            "/alert", headers={"X-Token": "synthetic-admin"},
+            json={"text": "Synthetic announcement", "satellite_ip": "127.0.0.1"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "ok")
+        self.assertEqual({name for name, _ in observed}, {"synthesis", "transport"})
+        self.assertTrue(all(identifier != loop_thread for _, identifier in observed))
+
+    async def test_home_assistant_commands_use_the_scoped_ca_without_redirects(self):
+        self.server.ask_home_assistant = self.server.original_ask_home_assistant
+        self.server.ROOM_LIGHT_GROUPS = {"diagnostic": ["light.synthetic"]}
+        self.server.HA_ALIAS_MAP = {"lampe pilote": "light.pilot"}
+        response = MagicMock(status_code=200)
+        response.__enter__.return_value = response
+        self.server.requests.post.return_value = response
+        with tempfile.TemporaryDirectory() as directory:
+            ca = Path(directory) / "public-ca.pem"
+            ca.write_text("Synthetic public certificate fixture")
+            config = dict(self.server.KIRA._d)
+            config["ha"] = {**config.get("ha", {}), "ca_bundle": str(ca)}
+            with patch.object(self.server.KIRA, "_d", config):
+                for text in ("Allume diagnostic", "Allume la lampe pilote"):
+                    self.server.requests.post.reset_mock()
+                    result = await self.post_turn("/chat", text)
+                    self.assertEqual(result.json()["ha_ack"], "ok")
+                    kwargs = self.server.requests.post.call_args.kwargs
+                    self.assertEqual(kwargs["verify"], str(ca))
+                    self.assertIs(kwargs["allow_redirects"], False)
+
+    async def test_plaintext_home_assistant_configuration_cannot_send_a_command(self):
+        self.server.ask_home_assistant = self.server.original_ask_home_assistant
+        self.server.HA_URL = "http://homeassistant.invalid/api"
+        self.server.ROOM_LIGHT_GROUPS = {"diagnostic": ["light.synthetic"]}
+        with self.assertLogs("isolated_voice_server", level="WARNING"):
+            response = await self.post_turn("/chat", "Allume diagnostic")
+        self.assertEqual(response.status_code, 500)
+        self.server.requests.post.assert_not_called()
+
+    async def test_tts_endpoint_does_not_log_memory_response_text(self):
+        content = "Synthetic confidential memory response"
+        self.server.tts_backend.synthesize.return_value = b"synthetic audio fixture"
+        with self.assertLogs("isolated_voice_server", level="INFO") as captured:
+            response = await self.client.post(
+                "/tts", content=content.encode(), headers={"X-Token": "synthetic_one"},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(content, " ".join(captured.output))
+        self.server.tts_backend.synthesize.assert_called_once_with(content)
+
+    async def test_explicit_memory_round_trip_languages_privacy_and_no_actions(self):
+        from test_memory_persistence import load_memory
+
+        from services.config_loader import LangConfig
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = load_memory(Path(directory) / "memory.db")
+            store.init()
+            self.server.memory = store
+            try:
+                store.save_explicit_note(-1002, "Other identity private note")
+                for language, phrases in (
+                    ("fr", ["Retiens que allume salon quand je pars", "Qu'as-tu retenu ici ?",
+                            "Corrige mon dernier souvenir : je préfère 19 degrés", "Oublie mon dernier souvenir"]),
+                    ("en", ["Remember that turn on the salon when I leave", "What do you remember here?",
+                            "Correct my last memory: I prefer 19 degrees", "Forget my last memory"]),
+                ):
+                    data = yaml.safe_load((Path(__file__).parents[1] / "config/lang" / (language + ".yaml")).read_text())
+                    self.server.LANG = LangConfig(data)
+                    messages = data["explicit_memory"]
+                    for path in ("/chat", "/transcribe"):
+                        with self.subTest(language=language, path=path), contextlib.redirect_stdout(io.StringIO()) as captured:
+                            saved = await self.post_turn(path, phrases[0])
+                            self.assertEqual(saved.json()["reply"], messages["saved"])
+                            self.assertEqual(saved.json()["memory_result"], "saved")
+                            notes = store.list_explicit_notes(-1001)
+                            self.assertEqual(len(notes), 1)
+                            recalled = await self.post_turn(path, phrases[1])
+                            self.assertIn(notes[0], recalled.json()["reply"])
+                            self.assertNotIn("Other identity private note", recalled.json()["reply"])
+                            corrected = await self.post_turn(path, phrases[2])
+                            self.assertEqual(corrected.json()["reply"], messages["replaced"])
+                            revised = store.list_explicit_notes(-1001)[0]
+                            self.assertNotEqual(revised, notes[0])
+                            forgotten = await self.post_turn(path, phrases[3])
+                            self.assertEqual(forgotten.json()["reply"], messages["forgotten"])
+                            self.assertEqual(forgotten.json()["ha_ack"], "no_action")
+                            self.assertEqual(store.list_explicit_notes(-1001), [])
+                            self.assertNotIn(notes[0], captured.getvalue())
+                            self.assertNotIn(revised, captured.getvalue())
+                self.assertEqual(store.get_history(-1001), [])
+                self.assertEqual(store.get_stats(), [])
+                self.assertEqual(store.list_explicit_notes(-1002), ["Other identity private note"])
+            finally:
+                store.close()
+        self.server.llm.chat.assert_not_called()
+        self.server.ask_home_assistant.assert_not_called()
+        self.server.requests.post.assert_not_called()
+
+    async def test_memory_errors_and_invalid_content_never_fall_back_to_inference(self):
+        from services.explicit_memory import ExplicitMemoryCapacityError
+
+        for path in ("/chat", "/transcribe"):
+            for error, key in ((sqlite3.OperationalError("Synthetic private detail"), "failed"),
+                               (ExplicitMemoryCapacityError("Full"), "full")):
+                self.server.memory.save_explicit_note.side_effect = error
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    response = await self.post_turn(path, "Retiens que synthetic private content")
+                self.assertEqual(response.json()["reply"], self.server.LANG._d["explicit_memory"][key])
+                self.assertEqual(response.json()["memory_result"], key)
+                self.assertNotIn("Synthetic private detail", response.text)
+            self.server.memory.save_explicit_note.reset_mock(side_effect=True)
+            response = await self.post_turn(path, "Retiens que")
+            self.assertEqual(response.json()["reply"], self.server.LANG._d["explicit_memory"]["invalid"])
+            self.server.memory.save_explicit_note.assert_not_called()
+            self.server.memory.list_explicit_notes.return_value = []
+            response = await self.post_turn(path, "Qu'as-tu retenu ici ?")
+            self.assertEqual(response.json()["reply"], self.server.LANG._d["explicit_memory"]["empty"])
+        self.server.llm.chat.assert_not_called()
+        self.server.ask_home_assistant.assert_not_called()
+
+    async def test_model_answers_never_become_facts_and_receive_scoped_context(self):
+        self.server.llm.chat.return_value = {"content": "Synthetic model answer", "raw": {}}
+        self.server.memory.maybe_extract_fact.return_value = True
+        await self.post_turn("/chat", "Je préfère 19 degrés, pourquoi ?")
+        self.server.memory.save_fact.assert_not_called()
+        self.server.memory.build_memory_context.assert_called_with(-1001)
+
+    async def test_memory_administration_stays_protected(self):
+        self.server.memory.list_facts_with_ids.return_value = []
+        for path in ("/memory/facts", "/memory/facts/1"):
+            self.server.memory.list_facts_with_ids.reset_mock()
+            self.server.memory.delete_fact.reset_mock()
+            method = self.client.get if path.endswith("facts") else self.client.delete
+            response = await method(path)
+            self.assertEqual(response.status_code, 403)
+            self.server.memory.list_facts_with_ids.assert_not_called()
+            self.server.memory.delete_fact.assert_not_called()
+            response = await method(path, headers={"X-Token": "synthetic_admin"})
+            self.assertEqual(response.status_code, 200)
+
+    async def test_explicit_salon_targets_override_stale_aliases_from_entry_satellite(self):
+        self.server.ask_home_assistant = self.server.original_ask_home_assistant
+        self.server.SATELLITES_TABLE["synthetic_one"]["room"] = "entrée"
+        self.server.ROOM_LIGHT_GROUPS = {
+            "salon": ["switch.main", "light.tree"],
+            "lampe salon": ["switch.main", "light.tree"],
+            "lampe italienne": ["light.italian"],
+            "lampe escalier": ["switch.stairs"],
+            "lampe globe": ["light.globe"],
+        }
+        self.server.HA_ALIAS_MAP = {"lampe salon": "light.globe", "salon": "light.globe"}
+        response = MagicMock(status_code=200)
+        response.__enter__.return_value = response
+        self.server.requests.post.return_value = response
+        for path in ("/transcribe", "/chat"):
+            for verb, service in (("Allume", "turn_on"), ("Éteins", "turn_off")):
+                for target, entities in self.server.ROOM_LIGHT_GROUPS.items():
+                    with self.subTest(path=path, verb=verb, target=target):
+                        self.server.requests.post.reset_mock()
+                        result = await self.post_turn(path, verb + " " + target)
+                        self.assertEqual(result.status_code, 200)
+                        self.assertEqual(result.json()["ha_ack"], "ok")
+                        self.assertEqual(result.json()["room"], "entrée")
+                        calls = self.server.requests.post.call_args_list
+                        self.assertEqual([c.kwargs["json"]["entity_id"] for c in calls], entities)
+                        self.assertEqual([c.args[0].rsplit("/", 2)[-2:] for c in calls],
+                                         [[e.split(".")[0], service] for e in entities])
+                        self.assertEqual(result.json()["reply"], self.server.HOME_COMMAND_ROUTING.action_completed_reply)
+        self.server.llm.chat.assert_not_called()
+
+    async def post_turn(self, path: str, text: str) -> httpx.Response:
+        self.server.stt.transcribe.return_value = text
+        arguments = (
+            {"content": b"synthetic audio"}
+            if path == "/transcribe" else {"json": {"text": text}}
+        )
+        return await self.client.post(
+            path, headers={"X-Token": "synthetic_one"}, **arguments,
+        )
+
+    async def test_ten_pilot_uses_in_both_languages_and_transports(self):
+        from services.config_loader import LangConfig
+        from services.home_command_routing import HomeCommandRouting
+
+        root = Path(__file__).parents[1]
+        cases = json.loads((root / "tests/testdata/room-pilot.json").read_text())
+        self.server.ask_home_assistant = self.server.original_ask_home_assistant
+        self.server.ROOM_LIGHT_GROUPS = {"diagnostic": ["light.one", "light.two"]}
+        read_state = Mock(return_value="Synthetic current state")
+        response = MagicMock(status_code=200)
+        response.__enter__.return_value = response
+        self.server.requests.post.return_value = response
+        for language, lamp, temperature in (
+            ("fr", "lampe diagnostic", "température diagnostic"),
+            ("en", "diagnostic lamp", "diagnostic temperature"),
+        ):
+            resources = yaml.safe_load((root / "config/lang" / (language + ".yaml")).read_text())
+            self.server.LANG = LangConfig(resources)
+            self.server.HOME_COMMAND_ROUTING = HomeCommandRouting.from_resources(resources)
+            self.server.HA_ALIAS_MAP = {lamp: "light.one", temperature: "sensor.temperature"}
+            for path in ("/chat", "/transcribe"):
+                for case in cases:
+                    with self.subTest(language=language, path=path, case=case["id"]):
+                        self.server.requests.post.reset_mock()
+                        self.server.llm.chat.reset_mock()
+                        self.server.llm.chat.return_value = {"content": "Synthetic advice", "raw": {}}
+                        read_state.reset_mock()
+                        text = case[language]
+                        with patch.dict(sys.modules, {"services.get_ha_state": types.SimpleNamespace(run=read_state)}):
+                            result = await self.post_turn(path, text)
+                        self.assertEqual(result.status_code, 200)
+                        body = result.json()
+                        route = case["route"]
+                        self.assertEqual(body["ha_ack"], "ok" if route in ("named", "group") else "no_action")
+                        self.assertEqual(body["category"], "HA" if route in ("named", "group") else "SPEECH")
+                        self.assertEqual(body["room"], "diagnostic")
+                        self.assertEqual(self.server.requests.post.call_count, {"named": 1, "group": 2}.get(route, 0))
+                        for call in self.server.requests.post.call_args_list:
+                            self.assertTrue(call.args[0].endswith("/services/light/" + case["service"]))
+                        if route in ("sensor", "state"):
+                            read_state.assert_called_once_with("sensor.temperature" if route == "sensor" else "light.one")
+                        else:
+                            read_state.assert_not_called()
+                        self.assertEqual(self.server.llm.chat.call_count, int(route == "reasoning"))
+                        if route == "clarification":
+                            self.assertEqual(body["reply"], self.server.HOME_COMMAND_ROUTING.missing_action_reply)
+                        self.assertTrue(body["reply"])
+
+    async def test_invalid_room_groups_make_no_request(self):
+        for entity_ids in ([], None, "light.one", ["lock.front"], ["light.bad/route"], [None]):
+            self.server.ROOM_LIGHT_GROUPS = {"diagnostic": entity_ids}
+            result = self.server._control_room_lights("Allume diagnostic")
+            self.assertFalse(result["success"])
+        self.server.requests.post.assert_not_called()
+
+    async def test_duplicate_room_entities_are_commanded_once(self):
+        self.server.ROOM_LIGHT_GROUPS = {"diagnostic": ["light.one", "light.one"]}
+        response = MagicMock(status_code=200)
+        response.__enter__.return_value = response
+        self.server.requests.post.return_value = response
+        self.assertTrue(self.server._control_room_lights("Allume diagnostic")["success"])
+        self.server.requests.post.assert_called_once()
+
+    async def test_configured_admin_can_still_use_chat(self):
+        self.server.llm.chat.return_value = {"content": "Synthetic answer", "raw": {}}
+        with self.assertLogs("isolated_voice_server", level="WARNING"):
+            response = await self.client.post(
+                "/chat", json={"text": "Synthetic question"},
+                headers={"X-Token": "synthetic_admin"},
+            )
+        self.assertEqual(response.status_code, 200)
+
+    async def test_empty_admin_credential_never_authorizes_chat(self):
+        self.server.API_TOKEN = ""
+        for headers in ({}, {"X-Token": ""}):
+            with self.assertLogs("isolated_voice_server", level="WARNING"):
+                response = await self.client.post(
+                    "/chat", json={"text": "Synthetic question"}, headers=headers,
+                )
+            self.assertEqual(response.status_code, 403)
+        self.server.llm.chat.assert_not_called()
+        self.server.memory.track_query.assert_not_called()
+
+    async def test_named_light_in_a_room_never_controls_the_room_group(self):
+        self.server.ask_home_assistant = self.server.original_ask_home_assistant
+        self.server.ROOM_LIGHT_GROUPS = {"diagnostic": ["light.one", "light.two"]}
+        self.server.HA_ALIAS_MAP = {"lampe diagnostic": "light.one"}
+        response = MagicMock(status_code=200)
+        response.__enter__.return_value = response
+        self.server.requests.post.return_value = response
+        for path in ("/transcribe", "/chat"):
+            self.server.requests.post.reset_mock()
+            text = "Allume la lampe diagnostic"
+            result = await self.post_turn(path, text)
+            self.assertEqual(result.json()["ha_ack"], "ok")
+            self.server.requests.post.assert_called_once()
+            self.assertEqual(self.server.requests.post.call_args.kwargs["json"], {"entity_id": "light.one"})
+        self.server.llm.chat.assert_not_called()
+
+    async def test_room_group_reports_partial_and_total_failure_without_replay(self):
+        self.server.ask_home_assistant = self.server.original_ask_home_assistant
+        self.server.ROOM_LIGHT_GROUPS = {"diagnostic": ["light.one", "switch.two"]}
+        self.server.requests.RequestException = RuntimeError
+        for path in ("/transcribe", "/chat"):
+            for statuses in ((200, 201), (200, 503), (503, 503), (RuntimeError("Synthetic timeout"), 200)):
+                with self.subTest(path=path, statuses=statuses):
+                    responses = []
+                    for status in statuses:
+                        response = MagicMock(status_code=status)
+                        response.__enter__.return_value = response
+                        responses.append(status if isinstance(status, Exception) else response)
+                    self.server.requests.post.reset_mock(side_effect=True)
+                    self.server.requests.post.side_effect = responses
+                    text = "Éteins diagnostic"
+                    result = await self.post_turn(path, text)
+                    success = statuses == (200, 201)
+                    self.assertEqual(result.json()["ha_ack"], "ok" if success else "error")
+                    self.assertEqual(self.server.requests.post.call_count, 2)
+                    if not success:
+                        self.assertEqual(result.json()["reply"], self.server.HOME_COMMAND_ROUTING.action_failed_reply)
+        self.server.llm.chat.assert_not_called()
+
+    async def test_named_ambiguity_never_expands_to_the_room(self):
+        self.server.HA_ENTITIES = []
+        response = MagicMock(status_code=200)
+        response.json.return_value = {"response": {
+            "response_type": "error", "speech": {"plain": {"speech": "ambiguous"}},
+        }}
+        self.server.requests.post.return_value = response
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = await asyncio.to_thread(self.server.original_ask_home_assistant,
+                                             "Allume la lampe absente", "diagnostic")
+        self.assertFalse(result["success"])
+        self.server.requests.post.assert_called_once()
+
+    async def test_named_light_service_has_no_model_or_conversation_fallback(self):
+        self.server.ask_home_assistant = self.server.original_ask_home_assistant
+        self.server.HA_ALIAS_MAP = {"lampe pilote": "light.pilot"}
+        self.server.stt.transcribe.return_value = "Allume la lampe pilote"
+        self.server.requests.RequestException = RuntimeError
+        for outcome, acknowledged in [(200, True), (503, False), (RuntimeError("synthetic timeout"), False)]:
+            response = MagicMock(status_code=outcome)
+            response.__enter__.return_value = response
+            self.server.requests.post.reset_mock()
+            self.server.requests.post.side_effect = outcome if isinstance(outcome, Exception) else None
+            self.server.requests.post.return_value = response
+            with contextlib.redirect_stderr(io.StringIO()):
+                result = await self.client.post(
+                    "/transcribe", content=b"synthetic lamp command",
+                    headers={"X-Token": "synthetic_one", "X-Kira-Progress": "audio-v1"},
+                )
+            self.assertEqual(result.json()["ha_ack"], "ok" if acknowledged else "error")
+            self.assertNotIn("X-Kira-Progress", result.headers)
+            self.server.requests.post.assert_called_once()
+            call = self.server.requests.post.call_args
+            self.assertTrue(call.args[0].endswith("/services/light/turn_on"))
+            self.assertEqual(call.kwargs["json"], {"entity_id": "light.pilot"})
+        self.server.llm.chat.assert_not_called()
+
+    async def asyncSetUp(self):
+        self.server = await asyncio.to_thread(load_server)
+        self.client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self.server.app),
+            base_url="https://test.invalid",
+        )
+        self.release = threading.Event()
+
+    async def asyncTearDown(self):
+        self.release.set()
+        await self.client.aclose()
+        await self.server.REQUEST_SCHEDULER.aclose()
+        for worker in (
+            self.server.SPEECH_WORKER,
+            self.server.TTS_WORKER,
+            self.server.LOCAL_LLM_WORKER,
+        ):
+            worker.close()
+
+    async def test_unauthenticated_progress_request_starts_no_work(self):
+        with self.assertLogs("isolated_voice_server", level="WARNING"):
+            response = await self.client.post(
+                "/transcribe",
+                content=b"synthetic",
+                headers={"X-Kira-Progress": "audio-v1"},
+            )
+        self.assertEqual(response.status_code, 403)
+        self.server.stt.transcribe.assert_not_called()
+        self.server.llm.chat.assert_not_called()
+        self.assertNotIn("X-Kira-Progress", response.headers)
+
+    async def test_authentication_logs_contain_no_token_or_header_values(self):
+        supplied = "synthetic_invalid_secret"
+        with self.assertLogs("isolated_voice_server", level="WARNING") as captured:
+            response = await self.client.post(
+                "/transcribe",
+                content=b"synthetic",
+                headers={
+                    "X-Token": supplied,
+                    "Authorization": "Synthetic private header",
+                },
+            )
+        self.assertEqual(response.status_code, 403)
+        messages = " ".join(captured.output)
+        self.assertNotIn(supplied, messages)
+        self.assertNotIn("syntheti", messages)
+        self.assertNotIn("private header", messages)
+
+    async def test_legacy_fallback_requires_a_configured_nonempty_credential(self):
+        self.server.SATELLITES_TABLE = {}
+        request = types.SimpleNamespace(headers={})
+        for credential in [None, ""]:
+            self.server.API_TOKEN = credential
+            with self.assertLogs("isolated_voice_server", level="WARNING"):
+                self.assertIsNone(self.server.authenticate_satellite(request))
+        self.server.API_TOKEN = "synthetic_admin"
+        request.headers["X-Token"] = "synthetic_admin"
+        self.assertEqual(self.server.authenticate_satellite(request)["id"], 0)
+
+    async def test_explicit_home_command_bypasses_reasoning_and_announcement(self):
+        self.server.stt.transcribe.return_value = "Allume la lampe pilote."
+        response = await self.client.post(
+            "/transcribe",
+            content=b"synthetic",
+            headers={"X-Token": "synthetic_one", "X-Kira-Progress": "audio-v1"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["ha_ack"], "ok")
+        self.server.ask_home_assistant.assert_called_once()
+        self.server.llm.chat.assert_not_called()
+        self.assertNotIn("X-Kira-Progress", response.headers)
+
+    async def test_nonverbal_audio_never_reaches_tools_or_reasoning(self):
+        self.server.stt.transcribe.return_value = None
+        response = await self.client.post(
+            "/transcribe",
+            content=b"synthetic nonverbal audio",
+            headers={"X-Token": "synthetic_one", "X-Kira-Progress": "audio-v1"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "ignored", "reason": "noise"})
+        self.server.llm.chat.assert_not_called()
+        self.server.ask_home_assistant.assert_not_called()
+        self.assertNotIn("X-Kira-Progress", response.headers)
+
+    async def test_clock_question_never_uses_weather_or_reasoning(self):
+        self.server.stt.transcribe.return_value = "Quelle heure est-il ?"
+        response = await self.client.post(
+            "/transcribe",
+            content=b"synthetic clock request",
+            headers={"X-Token": "synthetic_one", "X-Kira-Progress": "audio-v1"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["heard"], "Quelle heure est-il ?")
+        self.assertEqual(response.json()["category"], "SPEECH")
+        self.server.llm.chat.assert_not_called()
+        self.server.ask_home_assistant.assert_not_called()
+        self.assertNotIn("X-Kira-Progress", response.headers)
+
+    async def test_wake_only_audio_never_reaches_memory_tools_or_reasoning(self):
+        for text in ("Hey Kira", "Kira", "Hey Kira, Hey Kira"):
+            self.server.stt.transcribe.return_value = text
+            response = await self.client.post(
+                "/transcribe", content=b"synthetic wake audio",
+                headers={"X-Token": "synthetic_one", "X-Kira-Progress": "audio-v1"},
+            )
+            self.assertEqual(response.json(), {"status": "ignored", "reason": "noise"})
+            self.assertNotIn("X-Kira-Progress", response.headers)
+        self.server.memory.track_query.assert_not_called()
+        self.server.llm.chat.assert_not_called()
+        self.server.ask_home_assistant.assert_not_called()
+
+    async def test_device_only_voice_request_gets_fast_clarification(self):
+        self.server.HA_ALIAS_MAP = {"lampe diagnostique": "light.synthetic"}
+        for text in ["lampe diagnostique", "Lune, lampe diagnostique", "L'impe, lampe diagnostique"]:
+            with self.subTest(text=text):
+                self.server.stt.transcribe.return_value = text
+                response = await self.client.post(
+                    "/transcribe", content=b"synthetic device fragment",
+                    headers={"X-Token": "synthetic_one", "X-Kira-Progress": "audio-v1"},
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["reply"], self.server.HOME_COMMAND_ROUTING.missing_action_reply)
+                self.assertFalse(response.json()["expect_reply"])
+                self.assertNotIn("X-Kira-Progress", response.headers)
+        self.server.llm.chat.assert_not_called()
+        self.server.ask_home_assistant.assert_not_called()
+
+    async def test_named_lamp_is_never_replaced_by_the_satellites_room(self):
+        self.server.HA_ENTITIES = ["Pilot lamp", "Globe lamp"]
+        self.server.HA_ROOM_ENTITY_MAP = {"diagnostic": [
+            {"entity_id": "light.pilot", "name": "Pilot lamp", "domain": "light"},
+        ]}
+        self.server.HA_ROOMS = ["diagnostic"]
+        for text in ("Allume lampe globe", "Allume la lampe inconnue", "Kira, éteins la lampe globe"):
+            self.assertEqual(self.server.normalize_for_ha(text, "diagnostic"), text)
+
+    async def test_device_only_chat_request_gets_the_same_clarification(self):
+        self.server.HA_ALIAS_MAP = {"lampe diagnostique": "light.synthetic"}
+        response = await self.client.post(
+            "/chat", json={"text": "lampe diagnostique", "room": "diagnostic"},
+            headers={"X-Token": "synthetic_one"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["reply"], self.server.HOME_COMMAND_ROUTING.missing_action_reply)
+        self.server.llm.chat.assert_not_called()
+        self.server.ask_home_assistant.assert_not_called()
+
+    async def test_advice_with_action_words_never_executes_home_assistant(self):
+        self.server.stt.transcribe.return_value = (
+            "À ton avis, j'allume la lampe ou non ?"
+        )
+        self.server.llm.chat.return_value = {
+            "content": "Synthetic reasoned recommendation",
+            "raw": {},
+        }
+        response = await self.client.post(
+            "/transcribe",
+            content=b"synthetic",
+            headers={"X-Token": "synthetic_one", "X-Kira-Progress": "audio-v1"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["reply"], "Synthetic reasoned recommendation")
+        self.server.llm.chat.assert_called_once()
+        self.server.ask_home_assistant.assert_not_called()
+
+    async def test_french_room_commands_keep_the_requested_light_service(self):
+        self.server.ask_home_assistant = self.server.original_ask_home_assistant
+        self.server.ROOM_LIGHT_GROUPS = {"diagnostic": ["light.synthetic"]}
+        response = MagicMock(status_code=200)
+        response.__enter__.return_value = response
+        self.server.requests.post.return_value = response
+        for text, service in [
+            ("Allume diagnostic.", "turn_on"),
+            ("Éteins diagnostic.", "turn_off"),
+        ]:
+            self.server.stt.transcribe.return_value = text
+            response = await self.client.post(
+                "/transcribe",
+                content=b"synthetic",
+                headers={"X-Token": "synthetic_one"},
+            )
+            self.assertEqual(response.json()["ha_ack"], "ok")
+            url = self.server.requests.post.call_args.args[0]
+            self.assertEqual(
+                url, "https://homeassistant.invalid/api/services/light/" + service
+            )
+        self.server.llm.chat.assert_not_called()
+
+    async def test_a_slow_question_does_not_block_another_satellites_command(self):
+        entered = threading.Event()
+
+        def slow(*_args, **_kwargs):
+            entered.set()
+            if not self.release.wait(3):
+                raise RuntimeError("Synthetic model was not released")
+            return {"content": "Synthetic analysis", "raw": {}}
+
+        self.server.llm.chat.side_effect = slow
+        self.server.stt.transcribe.side_effect = lambda data, **_kwargs: (
+            "À ton avis, j'allume la lampe ou non ?"
+            if data == b"analysis"
+            else "Allume la lampe pilote."
+        )
+        analysis = asyncio.create_task(
+            self.client.post(
+                "/transcribe",
+                content=b"analysis",
+                headers={"X-Token": "synthetic_one", "X-Kira-Progress": "audio-v1"},
+            )
+        )
+        self.assertTrue(await asyncio.to_thread(entered.wait, 1))
+        command = await asyncio.wait_for(
+            self.client.post(
+                "/transcribe",
+                content=b"command",
+                headers={"X-Token": "synthetic_two", "X-Kira-Progress": "audio-v1"},
+            ),
+            1,
+        )
+        self.assertEqual(command.json()["ha_ack"], "ok")
+        self.assertFalse(analysis.done())
+        self.release.set()
+        completed = await analysis
+        self.assertEqual(completed.headers["X-Kira-Progress"], "thinking-fr")
+        self.assertEqual(completed.json()["reply"], "Synthetic analysis")
+        self.server.ask_home_assistant.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

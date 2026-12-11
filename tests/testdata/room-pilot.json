@@ -1,0 +1,12 @@
+[
+  {"id":"named_light_on","route":"named","service":"turn_on","fr":"Allume la lampe diagnostic","en":"Turn on the diagnostic lamp"},
+  {"id":"named_light_off","route":"named","service":"turn_off","fr":"Éteins la lampe diagnostic","en":"Turn off the diagnostic lamp"},
+  {"id":"room_lights_on","route":"group","service":"turn_on","fr":"Allume diagnostic","en":"Turn on diagnostic"},
+  {"id":"room_lights_off","route":"group","service":"turn_off","fr":"Éteins diagnostic","en":"Turn off diagnostic"},
+  {"id":"room_temperature","route":"sensor","fr":"Quelle est la température diagnostic ?","en":"What is the diagnostic temperature?"},
+  {"id":"light_state","route":"state","fr":"Quel est l'état de la lampe diagnostic ?","en":"What is the status of the diagnostic lamp?"},
+  {"id":"current_time","route":"local","fr":"Quelle heure est-il ?","en":"What time is it?"},
+  {"id":"current_date","route":"local","fr":"Quelle date sommes-nous ?","en":"What date is it?"},
+  {"id":"missing_action","route":"clarification","fr":"Lampe diagnostic","en":"Diagnostic lamp"},
+  {"id":"advice_without_action","route":"reasoning","fr":"À ton avis, faut-il allumer la lampe diagnostic ?","en":"In your opinion, should I turn on the diagnostic lamp?"}
+]

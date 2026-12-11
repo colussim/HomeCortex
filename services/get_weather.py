@@ -16,11 +16,20 @@ Supported questions:
   "will it rain tomorrow?"
 """
 
-import requests
 import time
+from typing import TYPE_CHECKING
+
+import requests
+
+if TYPE_CHECKING:
+    from services.config_loader import KiraConfig, LangConfig
+
+_LANG: LangConfig | None
+_KIRA: KiraConfig | None
 
 try:
-    from services.config_loader import LANG as _LANG, KIRA as _KIRA
+    from services.config_loader import KIRA as _KIRA
+    from services.config_loader import LANG as _LANG
 except ImportError:
     _LANG = None
     _KIRA = None
@@ -105,7 +114,7 @@ def run(city: str = "", days: int = 1) -> str:
         return _t("weather_city_not_found", city=city)
     except WeatherError as e:
         return _t("weather_error", error=str(e))
-    except Exception as e:
+    except (requests.RequestException, OSError, ValueError, TypeError, KeyError) as e:
         return _t("weather_generic_error", error=str(e))
 
 
@@ -114,10 +123,11 @@ def run(city: str = "", days: int = 1) -> str:
 def _geocode(city: str) -> tuple[float, float, str]:
     """Converts a city name to coordinates (lat, lon, normalized_name)."""
     try:
+        query: dict[str, str | int] = {"name": city, "count": 1,
+                                       "language": _geocode_language(), "format": "json"}
         r = requests.get(
             GEOCODE_URL,
-            params={"name": city, "count": 1,
-                    "language": _geocode_language(), "format": "json"},
+            params=query,
             timeout=TIMEOUT,
         )
         r.raise_for_status()
@@ -139,7 +149,7 @@ def _geocode(city: str) -> tuple[float, float, str]:
 
     except GeocodingError:
         raise
-    except Exception as e:
+    except (requests.RequestException, OSError, ValueError, TypeError, KeyError) as e:
         raise GeocodingError(f"Geocoding error: {e}")
 
 
@@ -147,7 +157,7 @@ def _geocode(city: str) -> tuple[float, float, str]:
 
 def _fetch_weather(lat: float, lon: float) -> dict:
     """Calls Open-Meteo and returns raw data."""
-    params = {
+    params: dict[str, str | float | int | list[str]] = {
         "latitude":  lat,
         "longitude": lon,
         "timezone":  "auto",
@@ -174,7 +184,7 @@ def _fetch_weather(lat: float, lon: float) -> dict:
         raise WeatherError("Weather API timeout")
     except requests.exceptions.ConnectionError:
         raise WeatherError("Cannot reach weather service")
-    except Exception as e:
+    except (requests.RequestException, OSError, ValueError, TypeError, KeyError) as e:
         raise WeatherError(str(e))
 
 

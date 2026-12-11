@@ -1,0 +1,44 @@
+name: Python quality
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      QUALITY_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
+      SEMGREP_SEND_METRICS: "off"
+      SEMGREP_ENABLE_VERSION_CHECK: "0"
+      OPENGREP_ENABLE_VERSION_CHECK: "0"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.14.7"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: control-plane/web/.node-version
+      - name: Install locked verification dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --require-hashes -r requirements/python-quality.lock
+          npm --prefix control-plane/web ci
+          make install-opengrep
+          echo "$GITHUB_WORKSPACE/.local/tools/opengrep" >> "$GITHUB_PATH"
+      - name: Resolve the comparison revision
+        run: |
+          if [ -z "$QUALITY_BASE_REF" ] || [ "$QUALITY_BASE_REF" = "0000000000000000000000000000000000000000" ]; then
+            echo "QUALITY_BASE_REF=$(git rev-parse HEAD^)" >> "$GITHUB_ENV"
+          fi
+      - name: Evaluate Python quality
+        run: make quality-python QUALITY_BASE_REF="$QUALITY_BASE_REF"

@@ -25,13 +25,24 @@ Usage in server.py :
     # HA_ENTITIES is a list of strings: ["Living Room Lamp", "Bedroom Blind", ...]
 """
 
-import os
 import json
+import os
+from typing import TYPE_CHECKING
+
 import requests
 from dotenv import load_dotenv
 
+from services.home_assistant_tls import request_options
+
+if TYPE_CHECKING:
+    from services.config_loader import KiraConfig, LangConfig
+
+_LANG: LangConfig | None
+_KIRA: KiraConfig | None
+
 try:
-    from services.config_loader import LANG as _LANG, KIRA as _KIRA
+    from services.config_loader import KIRA as _KIRA
+    from services.config_loader import LANG as _LANG
 except ImportError:
     _LANG = None
     _KIRA = None
@@ -39,7 +50,7 @@ except ImportError:
 load_dotenv()
 
 # HA_URL_C = Clean URL without /api (for direct calls to /api/states)
-HA_URL = os.getenv("HA_URL_C", os.getenv("HA_URL", "http://homeassistant.local:8123")).rstrip("/").removesuffix("/api")
+HA_URL = os.getenv("HA_URL_C", os.getenv("HA_URL", "https://homeassistant.local:8443")).rstrip("/").removesuffix("/api")
 HA_TOKEN = os.getenv("HA_TOKEN", "")
 TIMEOUT  = 8
 
@@ -195,12 +206,14 @@ def _fetch_from_ha() -> list[str]:
         "Content-Type":  "application/json",
     }
 
-    r = requests.get(f"{HA_URL}/api/states", headers=headers, timeout=TIMEOUT)
+    url = f"{HA_URL}/api/states"
+    r = requests.get(url, headers=headers, timeout=TIMEOUT,
+                     **request_options(url, _KIRA.ha_ca_bundle if _KIRA else ""))
     r.raise_for_status()
     all_states = r.json()
 
     names = set()
-    stats = {}
+    stats: dict[str, int] = {}
 
     for state in all_states:
         entity_id = state.get("entity_id", "")
@@ -243,7 +256,8 @@ def _fetch_from_ha() -> list[str]:
 
 def _load_fallback(file_path: str) -> list[str]:
     """Load ha_entities.json if available."""
-    import json, os
+    import json
+    import os
     if not os.path.exists(file_path):
         print(f"   No fallback found: {file_path}")
         return []
@@ -253,7 +267,7 @@ def _load_fallback(file_path: str) -> list[str]:
         entities = [e for e in data.get("entities", []) if not e.startswith("_")]
         print(f"   Fallback: {len(entities)} entity(ies) from {file_path}")
         return entities
-    except Exception as e:
+    except (requests.RequestException, OSError, ValueError, TypeError, KeyError) as e:
         print(f"   Fallback error: {e}")
         return []
 
@@ -263,7 +277,8 @@ def _save_cache(entities: list[str], file_path: str):
     Save entities to ha_entities.json as an offline cache.
     If HA is unreachable on the next startup, this file is used.
     """
-    import json, os
+    import json
+    import os
     os.makedirs(os.path.dirname(file_path) or ".", exist_ok=True)
     data = {
         "_comment": "Automatically generated from the HA API — do not edit manually",
@@ -273,7 +288,7 @@ def _save_cache(entities: list[str], file_path: str):
     try:
         with open(file_path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
-    except Exception as e:
+    except (requests.RequestException, OSError, ValueError, TypeError, KeyError) as e:
         print(f"   Cache save error: {e}")
 
 
@@ -293,7 +308,9 @@ def get_entity_id_map() -> dict[str, str]:
             "Authorization": f"Bearer {HA_TOKEN}",
             "Content-Type":  "application/json",
         }
-        r = requests.get(f"{HA_URL}/api/states", headers=headers, timeout=TIMEOUT)
+        url = f"{HA_URL}/api/states"
+        r = requests.get(url, headers=headers, timeout=TIMEOUT,
+                         **request_options(url, _KIRA.ha_ca_bundle if _KIRA else ""))
         r.raise_for_status()
         all_states = r.json()
 
@@ -313,7 +330,7 @@ def get_entity_id_map() -> dict[str, str]:
 
         return mapping
 
-    except Exception as e:
+    except (requests.RequestException, OSError, ValueError, TypeError, KeyError) as e:
         print(f"⚠️  entity_id_map erreur : {e}")
         return {}
 
@@ -345,10 +362,12 @@ def get_room_entity_map() -> dict[str, list[dict]]:
 
     try:
         headers = {"Authorization": f"Bearer {HA_TOKEN}", "Content-Type": "application/json"}
-        r = requests.get(f"{HA_URL}/api/states", headers=headers, timeout=TIMEOUT)
+        url = f"{HA_URL}/api/states"
+        r = requests.get(url, headers=headers, timeout=TIMEOUT,
+                         **request_options(url, _KIRA.ha_ca_bundle if _KIRA else ""))
         r.raise_for_status()
         all_states = r.json()
-    except Exception as e:
+    except (requests.RequestException, OSError, ValueError, TypeError, KeyError) as e:
         print(f"⚠️  room_entity_map erreur : {e}")
         return {}
 

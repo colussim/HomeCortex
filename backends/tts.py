@@ -23,18 +23,23 @@ Config from kira.yaml:
     cache_db: data/tts_cache.db
 
 Secrets from .env only:
-  ELEVENLABS_API_KEY=sk_...
+  Load ELEVENLABS_API_KEY from the runtime environment.
 
 Output format: WAV PCM mono 16-bit, ready to play via I2S on ESP32.
 """
 
-import os
-import io
-import wave
-import sqlite3
+import atexit
 import hashlib
+import io
+import os
+import sqlite3
 import subprocess
+import threading
+import wave
+
 from dotenv import load_dotenv
+
+from services.stage_timing import record, span, timed
 
 load_dotenv()
 
@@ -73,6 +78,13 @@ _el_enabled   = _cfg.get("elevenlabs_enabled", False)
 EL_API_KEY    = os.getenv("ELEVENLABS_API_KEY", "")
 EL_VOICE_ID = _cfg["elevenlabs_voice_id"]
 EL_MODEL_ID = _cfg["elevenlabs_model_id"]
+EL_OUTPUT_FORMAT = _cfg.get("elevenlabs_output_format", "pcm_16000")
+if EL_OUTPUT_FORMAT not in {"pcm_16000", "pcm_48000", "mp3_44100_128"}:
+    raise ValueError("Unsupported ElevenLabs output format")
+EL_SPEED = _cfg.get("elevenlabs_speed", 1.0)
+if type(EL_SPEED) not in (int, float) or not 0.7 <= EL_SPEED <= 1.2:
+    raise ValueError("tts.elevenlabs_speed must be a number between 0.7 and 1.2")
+EL_SPEED = float(EL_SPEED)
 
 # XTTS : local voice cloning (Coqui TTS)
 XTTS_SPEAKER_WAV = _cfg["xtts_speaker_wav"]
@@ -85,7 +97,7 @@ TTS_BACKEND = "elevenlabs" if (_el_enabled and EL_API_KEY) else "piper"
 TTS_CACHE_ENABLED = _cfg["cache_enabled"]
 TTS_CACHE_DB      = _cfg["cache_db"]
         
-_tts_cache: "TTSCache | None" = None
+_tts_cache: TTSCache | None = None
 
 
 # ──------------------------- Cache TTS -------------------------
@@ -137,7 +149,7 @@ class TTSCache:
                 (key, text[:200], wav, backend)
             )
             self._conn.commit()
-        except Exception as e:
+        except (sqlite3.Error, OSError, ValueError) as e:
             print(f"⚠️  TTS Cache write error: {e}")
 
     def stats(self) -> dict:
@@ -155,23 +167,23 @@ class TTSCache:
         self._conn.commit()
 
 
-def _get_cache() -> "TTSCache | None":
+def _get_cache() -> TTSCache | None:
     global _tts_cache
     if not TTS_CACHE_ENABLED:
         return None
     if _tts_cache is None:
         try:
             _tts_cache = TTSCache()
-        except Exception as e:
+        except (sqlite3.Error, OSError, ValueError) as e:
             print(f"⚠️  TTS Cache init failed: {e}")
     return _tts_cache
 
 
 # ── Backend loader ─────────────────────────────────────────────────────────────
 
-_backend_instance = None
+_backend_instance: _ElevenLabsBackend | _XTTSBackend | _PiperBackend | _ESpeakBackend | _NoneBackend | None = None
 
-def _load_backend():
+def _load_backend_unlocked():
     global _backend_instance
     if _backend_instance is not None:
         return _backend_instance
@@ -191,11 +203,29 @@ def _load_backend():
     return _backend_instance
 
 
+_backend_lock = threading.Lock()
+
+
+def _load_backend():
+    """Thread-safe: the warm-up thread and a first request may race."""
+    with _backend_lock:
+        return _load_backend_unlocked()
+
+
+
 # ── Interface publique ─────────────────────────────────────────────────────────
 
+def _cache_backend_key() -> str:
+    """Pace changes must never reuse audio generated for another voice profile."""
+    if TTS_BACKEND == "elevenlabs":
+        return f"elevenlabs:{EL_MODEL_ID}:{EL_VOICE_ID}:{EL_OUTPUT_FORMAT}:{EL_SPEED!r}"
+    return TTS_BACKEND
+
+
+@timed("tts")
 def synthesize(text: str) -> bytes | None:
     """
-    Synthesizes text into WAV 16kHz mono 16-bit.
+    Synthesizes text into mono PCM16 WAV at the configured provider rate.
     Checks the cache first — calls the backend only if absent.
     Returns None if backend=none.
     """
@@ -204,22 +234,32 @@ def synthesize(text: str) -> bytes | None:
 
     clean = _clean_for_voice(text)
     cache = _get_cache()
+    profile = _cache_backend_key()
 
     # Cache hit — 0ms instead of ~400ms ElevenLabs
     if cache:
-        cached = cache.get(clean, TTS_BACKEND)
+        with span("tts_cache"):
+            cached = cache.get(clean, profile)
         if cached:
-            print(f"  TTS cache hit ({TTS_BACKEND}) : {clean[:40]}")
+            record("cache_hit", 0)
+            print(f"TTS cache hit ({TTS_BACKEND})")
             return cached
 
     # Cache miss — generate via the backend
+    record("cache_miss", 0)
     wav = _load_backend().synthesize(clean)
 
     # Save to cache if successful
     if cache and wav and len(wav) > 44:
-        cache.set(clean, TTS_BACKEND, wav)
+        cache.set(clean, profile, wav)
 
     return wav
+
+
+def warmup() -> None:
+    """Instantiate the TTS backend (loads the Piper model) without synthesising."""
+    if TTS_BACKEND != "none":
+        _load_backend()
 
 
 def cache_stats() -> dict:
@@ -257,48 +297,76 @@ def _clean_for_voice(text: str) -> str:
 # ── Backends ──────────────────────────────────────────────────────────────────
 
 class _ElevenLabsBackend:
-    """TTS via API ElevenLabs. Nécessite ELEVENLABS_API_KEY dans .env."""
+    """Reuse verified HTTPS and request satellite-rate PCM without transcoding."""
 
     def __init__(self):
+        import requests
+
         if not EL_API_KEY:
             raise ValueError(
-                "ELEVENLABS_API_KEY missing in .env\n"
-                "Add: ELEVENLABS_API_KEY=sk_..."
+                "ELEVENLABS_API_KEY missing in .env\nAdd: ELEVENLABS_API_KEY=sk_..."
             )
         print(f"✅ ElevenLabs voice: {EL_VOICE_ID} | model: {EL_MODEL_ID}")
+        self._session = requests.Session()
+        atexit.register(self._session.close)
 
     def synthesize(self, text: str) -> bytes:
-        import requests as req
-
         url = f"https://api.elevenlabs.io/v1/text-to-speech/{EL_VOICE_ID}"
         headers = {
-            "xi-api-key":   EL_API_KEY,
+            "xi-api-key": EL_API_KEY,
             "Content-Type": "application/json",
-            "Accept":       "audio/mpeg",
+            "Accept": "application/octet-stream"
+            if EL_OUTPUT_FORMAT.startswith("pcm_")
+            else "audio/mpeg",
         }
         payload = {
-            "text":     text,
+            "text": text,
             "model_id": EL_MODEL_ID,
             "voice_settings": {
-                "stability":        0.5,
+                "stability": 0.5,
                 "similarity_boost": 0.75,
+                "speed": EL_SPEED,
             },
         }
 
-        r = req.post(url, json=payload, headers=headers, timeout=15)
-        if r.status_code != 200:
-            raise RuntimeError(f"ElevenLabs HTTP {r.status_code}: {r.text[:200]}")
-
-        mp3_bytes = r.content
-        if not mp3_bytes:
+        with span("tts_http"), self._session.post(
+            url,
+            params={"output_format": EL_OUTPUT_FORMAT},
+            json=payload,
+            headers=headers,
+            timeout=(3.05, 15),
+            verify=True,
+            allow_redirects=False,
+        ) as response:
+            if response.status_code != 200:
+                raise RuntimeError(f"ElevenLabs HTTP {response.status_code}")
+            if "json" in response.headers.get("Content-Type", "").lower():
+                raise RuntimeError("ElevenLabs returned a non-audio response")
+            audio_bytes = response.content
+        if not audio_bytes:
             raise RuntimeError("ElevenLabs returned 0 bytes")
-
-        wav_bytes = _mp3_to_wav(mp3_bytes)
-        duration  = (len(wav_bytes) - 44) / (16000 * 2)
-        print(f"  ElevenLabs: {len(mp3_bytes)} bytes MP3 → {len(wav_bytes)} bytes WAV = {duration:.2f}s")
-        return wav_bytes
+        if EL_OUTPUT_FORMAT.startswith("pcm_"):
+            return _pcm_to_wav(audio_bytes, int(EL_OUTPUT_FORMAT.removeprefix("pcm_")))
+        return _mp3_to_wav(audio_bytes)
 
 
+@timed("tts_convert")
+def _pcm_to_wav(pcm_bytes: bytes, sample_rate: int = 16000) -> bytes:
+    """Preserve PCM samples and declare their qualified provider rate in the WAV header."""
+    if type(sample_rate) is not int or sample_rate not in {16000, 48000}:
+        raise ValueError("Unsupported PCM sample rate")
+    if not pcm_bytes or len(pcm_bytes) % 2:
+        raise ValueError("Invalid PCM sample alignment")
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(sample_rate)
+        audio.writeframes(pcm_bytes)
+    return buffer.getvalue()
+
+
+@timed("tts_convert")
 def _mp3_to_wav(mp3_bytes: bytes, target_rate: int = 16000) -> bytes:
     """Converts MP3 bytes to 16kHz mono 16-bit WAV via ffmpeg."""
     import tempfile
@@ -336,7 +404,7 @@ class _XTTSBackend:
         except ImportError:
             raise ImportError("Coqui TTS not installed — run: pip install TTS")
 
-        print(f"⏳ Loading XTTS v2 (first launch ~30s)...")
+        print("⏳ Loading XTTS v2 (first launch ~30s)...")
         self._tts = CoquiTTS("tts_models/multilingual/multi-dataset/xtts_v2")
         print(f"✅ XTTS v2 ready — speaker: {XTTS_SPEAKER_WAV}")
 
@@ -408,12 +476,11 @@ class _PiperBackend:
 
     def synthesize(self, text: str) -> bytes:
         buf      = io.BytesIO()
-        wav_file = wave.open(buf, "wb")
-        wav_file.setnchannels(1)
-        wav_file.setsampwidth(2)
-        wav_file.setframerate(self._voice.config.sample_rate)
-        self._voice.synthesize_wav(text, wav_file)
-        wav_file.close()
+        with wave.open(buf, "wb") as wav_file:
+            wav_file.setnchannels(1)
+            wav_file.setsampwidth(2)
+            wav_file.setframerate(self._voice.config.sample_rate)
+            self._voice.synthesize_wav(text, wav_file)
 
         wav_bytes = buf.getvalue()
         if len(wav_bytes) <= 44:
@@ -429,7 +496,7 @@ class _ESpeakBackend:
     """Basic TTS via espeak — zero dependencies."""
 
     def __init__(self):
-        r = subprocess.run(["which", "espeak-ng"], capture_output=True)
+        r = subprocess.run(["which", "espeak-ng"], capture_output=True, check=False)
         self._cmd = "espeak-ng" if r.returncode == 0 else "espeak"
 
     def synthesize(self, text: str) -> bytes:

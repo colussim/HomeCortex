@@ -5,14 +5,42 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build"
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "lint": "cd ../.. && control-plane/web/node_modules/.bin/eslint --config control-plane/web/eslint.config.mjs control-plane/web/src control-plane/web/scripts control-plane/web/eslint.config.mjs control-plane/web/vite.config.ts control-plane/web/vitest.config.ts scripts/check-web-sast.mjs scripts/check-web-quality.mjs tests/web-sast.test.mjs",
+    "lint:styles": "biome lint src/styles.css src/styles/reset.css src/styles/brand",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "check:locales": "node scripts/check-locales.mjs",
+    "format:check": "biome format",
+    "format:write": "biome format --write",
+    "check:duplication": "jscpd src --pattern \"**/*.{ts,tsx}\" --ignore \"**/test/**\" --threshold 3 --reporters json,console --output ../../.local/reports/web-duplication"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^4.4.1",
-    "vite": "^6.1.0",
-    "typescript": "^5.7.3",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "vite": "6.4.6"
   },
-  "devDependencies": {}
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@eslint/js": "10.0.1",
+    "@testing-library/jest-dom": "8.0.0",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.13",
+    "@types/node": "24.19.4",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitest/coverage-v8": "5.1.2",
+    "eslint": "10.15.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "jscpd": "5.4.3",
+    "jsdom": "29.0.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
+    "vitest": "5.1.2"
+  },
+  "engines": {
+    "node": ">=24.8.0"
+  }
 }

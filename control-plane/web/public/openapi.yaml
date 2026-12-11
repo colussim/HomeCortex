@@ -1,0 +1,2491 @@
+---
+openapi: 3.0.3
+info:
+  title: HomeCortex Control Plane API
+  version: 1.2.1
+  description: Local administrator API. TLS 1.2+ and token-based authentication are
+    mandatory. The single administrator role permits all protected operations. Only
+    loopback clients and expected localhost hosts are accepted by default. Explicit
+    private LAN mode accepts private clients at the configured IP with a supplied
+    matching TLS certificate. Static login assets
+    and documented session bootstrap endpoints are public. Legacy HTTP access is unsupported.
+servers:
+- url: https://127.0.0.1:3210
+security:
+- bearerAuth: []
+- browserSession: []
+paths:
+  "/api/v1/settings":
+    get:
+      summary: Read guided settings
+      operationId: get__api_v1_settings
+      description: Only allow-listed non-secret keys are returned or editable. Read
+        constraints and enums from fields. Unknown YAML keys and comments are preserved.
+        A successful write creates a backup. Kira must be restarted separately.
+        The llm.backend choices include geniex for a separately provisioned local NPU
+        engine; saving this setting does not install or start that shared engine.
+      responses:
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid request
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication required
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Forbidden client, host or origin
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Resource not found
+        '422':
+          description: Invalid configuration or fields
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid configuration or fields
+        '426':
+          description: HTTPS required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: HTTPS required
+        '500':
+          description: Operation failed
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Operation failed
+        '502':
+          description: Upstream service unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Upstream service unavailable
+        '503':
+          description: Authentication or resource unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication or resource unavailable
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Settings"
+              example:
+                values:
+                  language: fr
+                  llm.model: qwen2.5:3b
+                  llm.temperature: 0.7
+                fields:
+                - key: llm.temperature
+                  group: intelligence
+                  type: number
+                  default: 0.7
+                  min: 0
+                  max: 2
+                restart_required: false
+          headers:
+            ETag:
+              schema:
+                type: string
+              description: SHA-256 revision of the complete YAML file
+    patch:
+      summary: Merge validated settings
+      operationId: patch__api_v1_settings
+      description: Only allow-listed non-secret keys are returned or editable. Read
+        constraints and enums from fields. Unknown YAML keys and comments are preserved.
+        A successful write creates a backup. Kira must be restarted separately.
+      responses:
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid request
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication required
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Forbidden client, host or origin
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Resource not found
+        '422':
+          description: Invalid configuration or fields
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid configuration or fields
+        '426':
+          description: HTTPS required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: HTTPS required
+        '500':
+          description: Operation failed
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Operation failed
+        '502':
+          description: Upstream service unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Upstream service unavailable
+        '503':
+          description: Authentication or resource unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication or resource unavailable
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Settings"
+              example:
+                values:
+                  language: fr
+                  llm.model: qwen2.5:3b
+                  llm.temperature: 0.7
+                fields:
+                - key: llm.temperature
+                  group: intelligence
+                  type: number
+                  default: 0.7
+                  min: 0
+                  max: 2
+                restart_required: true
+          headers:
+            ETag:
+              schema:
+                type: string
+              description: SHA-256 revision of the complete YAML file
+        '412':
+          description: File changed; no write
+        '428':
+          description: If-Match required; no write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/SettingsPatch"
+      parameters:
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+        description: Exact quoted ETag from the last read. Wildcards are rejected.
+        example: '"sha256-of-original-file"'
+  "/api/v1/config":
+    get:
+      summary: Read allow-listed file
+      operationId: get__api_v1_config
+      description: 'Maximum request size: 1 MiB. YAML must be a single mapping with
+        validated guided values. Backups precede atomic replacement. Secrets belong
+        in .env. Prompts are saved independently.'
+      responses:
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid request
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication required
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Forbidden client, host or origin
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Resource not found
+        '422':
+          description: Invalid configuration or fields
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid configuration or fields
+        '426':
+          description: HTTPS required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: HTTPS required
+        '500':
+          description: Operation failed
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Operation failed
+        '502':
+          description: Upstream service unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Upstream service unavailable
+        '503':
+          description: Authentication or resource unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication or resource unavailable
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/File"
+          headers:
+            ETag:
+              schema:
+                type: string
+    put:
+      summary: Replace allow-listed file
+      operationId: put__api_v1_config
+      description: 'Maximum request size: 1 MiB. YAML must be a single mapping with
+        validated guided values. Backups precede atomic replacement. Secrets belong
+        in .env. Prompts are saved independently.'
+      responses:
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid request
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication required
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Forbidden client, host or origin
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Resource not found
+        '422':
+          description: Invalid configuration or fields
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid configuration or fields
+        '426':
+          description: HTTPS required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: HTTPS required
+        '500':
+          description: Operation failed
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Operation failed
+        '502':
+          description: Upstream service unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Upstream service unavailable
+        '503':
+          description: Authentication or resource unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication or resource unavailable
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Save"
+          headers:
+            ETag:
+              schema:
+                type: string
+        '412':
+          description: File changed; no write
+        '428':
+          description: If-Match required; no write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/FileWrite"
+      parameters:
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+        description: Exact quoted ETag from the last read. Wildcards are rejected.
+        example: '"sha256-of-original-file"'
+  "/api/v1/files/{id}":
+    get:
+      summary: Read allow-listed file
+      operationId: get__api_v1_files_id
+      description: 'Maximum request size: 1 MiB. YAML must be a single mapping with
+        validated guided values. Backups precede atomic replacement. Secrets belong
+        in .env. Prompts are saved independently.'
+      responses:
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid request
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication required
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Forbidden client, host or origin
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Resource not found
+        '422':
+          description: Invalid configuration or fields
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid configuration or fields
+        '426':
+          description: HTTPS required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: HTTPS required
+        '500':
+          description: Operation failed
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Operation failed
+        '502':
+          description: Upstream service unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Upstream service unavailable
+        '503':
+          description: Authentication or resource unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication or resource unavailable
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/File"
+          headers:
+            ETag:
+              schema:
+                type: string
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - config
+          - prompt_fr
+          - prompt_en
+          - prompt_suffix_fr
+          - prompt_suffix_en
+    put:
+      summary: Replace allow-listed file
+      operationId: put__api_v1_files_id
+      description: 'Maximum request size: 1 MiB. YAML must be a single mapping with
+        validated guided values. Backups precede atomic replacement. Secrets belong
+        in .env. Prompts are saved independently.'
+      responses:
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid request
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication required
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Forbidden client, host or origin
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Resource not found
+        '422':
+          description: Invalid configuration or fields
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid configuration or fields
+        '426':
+          description: HTTPS required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: HTTPS required
+        '500':
+          description: Operation failed
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Operation failed
+        '502':
+          description: Upstream service unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Upstream service unavailable
+        '503':
+          description: Authentication or resource unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication or resource unavailable
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Save"
+          headers:
+            ETag:
+              schema:
+                type: string
+        '412':
+          description: File changed; no write
+        '428':
+          description: If-Match required; no write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/FileWrite"
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - config
+          - prompt_fr
+          - prompt_en
+          - prompt_suffix_fr
+          - prompt_suffix_en
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+        description: Exact quoted ETag from the last read. Wildcards are rejected.
+        example: '"sha256-of-original-file"'
+  "/api/v1/system":
+    get:
+      summary: Read host and version information
+      operationId: get__api_v1_system
+      description: Read host and version information. Requires the administrator role.
+      responses:
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid request
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication required
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Forbidden client, host or origin
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Resource not found
+        '422':
+          description: Invalid configuration or fields
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid configuration or fields
+        '426':
+          description: HTTPS required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: HTTPS required
+        '500':
+          description: Operation failed
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Operation failed
+        '502':
+          description: Upstream service unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Upstream service unavailable
+        '503':
+          description: Authentication or resource unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication or resource unavailable
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  "/api/v1/services":
+    get:
+      summary: Read service health
+      operationId: get__api_v1_services
+      description: Read service health. Requires the administrator role. Selecting
+        the geniex backend adds an observed local NPU engine API at 127.0.0.1:18181.
+        Model listing verifies API availability only, not inference or utilization.
+        The shared engine cannot be started or stopped through this API.
+      responses:
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid request
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication required
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Forbidden client, host or origin
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Resource not found
+        '422':
+          description: Invalid configuration or fields
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid configuration or fields
+        '426':
+          description: HTTPS required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: HTTPS required
+        '500':
+          description: Operation failed
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Operation failed
+        '502':
+          description: Upstream service unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Upstream service unavailable
+        '503':
+          description: Authentication or resource unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication or resource unavailable
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  services:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/Service"
+  "/api/v1/services/{id}/{action}":
+    post:
+      summary: Manage HomeCortex-owned service
+      operationId: post__api_v1_services_id_action
+      description: Only managed services can be changed. Restarting or stopping Kira
+        interrupts active conversations.
+      responses:
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid request
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication required
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Forbidden client, host or origin
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Resource not found
+        '422':
+          description: Invalid configuration or fields
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid configuration or fields
+        '426':
+          description: HTTPS required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: HTTPS required
+        '500':
+          description: Operation failed
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Operation failed
+        '502':
+          description: Upstream service unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Upstream service unavailable
+        '503':
+          description: Authentication or resource unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication or resource unavailable
+        '202':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '409':
+          description: Service is observed, not managed
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - homecortex-core
+      - name: action
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - start
+          - stop
+          - restart
+  "/api/v1/events":
+    get:
+      summary: Stream service events
+      operationId: get__api_v1_events
+      description: SSE stream. Use a Bearer header or the same-origin browser session.
+        Never put tokens in URLs. Browser session validity is checked during streaming.
+      responses:
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid request
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication required
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Forbidden client, host or origin
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Resource not found
+        '422':
+          description: Invalid configuration or fields
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid configuration or fields
+        '426':
+          description: HTTPS required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: HTTPS required
+        '500':
+          description: Operation failed
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Operation failed
+        '502':
+          description: Upstream service unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Upstream service unavailable
+        '503':
+          description: Authentication or resource unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication or resource unavailable
+        '200':
+          description: SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              example: |+
+                event: services
+                data: {"services":[]}
+
+  "/api/v1/logs/stream":
+    get:
+      summary: Stream masked logs
+      operationId: get__api_v1_logs_stream
+      description: SSE stream. Use a Bearer header or the same-origin browser session.
+        Never put tokens in URLs. Browser session validity is checked during streaming.
+      responses:
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid request
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication required
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Forbidden client, host or origin
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Resource not found
+        '422':
+          description: Invalid configuration or fields
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid configuration or fields
+        '426':
+          description: HTTPS required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: HTTPS required
+        '500':
+          description: Operation failed
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Operation failed
+        '502':
+          description: Upstream service unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Upstream service unavailable
+        '503':
+          description: Authentication or resource unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication or resource unavailable
+        '200':
+          description: SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              example: "data: {\"line\":\"service ready\"}\n\n"
+      parameters:
+      - name: service
+        in: query
+        schema:
+          type: string
+          enum:
+          - homecortex-core
+          default: homecortex-core
+  "/api/v1/ollama/model":
+    get:
+      summary: Read configured Ollama model state
+      operationId: get__api_v1_ollama_model
+      description: Read configured Ollama model state. Requires the administrator
+        role.
+      responses:
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid request
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication required
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Forbidden client, host or origin
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Resource not found
+        '422':
+          description: Invalid configuration or fields
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid configuration or fields
+        '426':
+          description: HTTPS required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: HTTPS required
+        '500':
+          description: Operation failed
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Operation failed
+        '502':
+          description: Upstream service unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Upstream service unavailable
+        '503':
+          description: Authentication or resource unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication or resource unavailable
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  "/api/v1/ollama/model/{action}":
+    post:
+      summary: Manage configured Ollama model
+      operationId: post__api_v1_ollama_model_action
+      description: Manages only llm.model from kira.yaml. Arbitrary browser-supplied
+        model names are forbidden.
+      responses:
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid request
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication required
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Forbidden client, host or origin
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Resource not found
+        '422':
+          description: Invalid configuration or fields
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid configuration or fields
+        '426':
+          description: HTTPS required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: HTTPS required
+        '500':
+          description: Operation failed
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Operation failed
+        '502':
+          description: Upstream service unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Upstream service unavailable
+        '503':
+          description: Authentication or resource unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication or resource unavailable
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+      parameters:
+      - name: action
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - load
+          - unload
+          - restart
+  "/api/v1/diagnostics":
+    get:
+      summary: Read hardware profile
+      operationId: get__api_v1_diagnostics
+      description: Read hardware profile. Requires the administrator role.
+      responses:
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid request
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication required
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Forbidden client, host or origin
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Resource not found
+        '422':
+          description: Invalid configuration or fields
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid configuration or fields
+        '426':
+          description: HTTPS required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: HTTPS required
+        '500':
+          description: Operation failed
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Operation failed
+        '502':
+          description: Upstream service unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Upstream service unavailable
+        '503':
+          description: Authentication or resource unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication or resource unavailable
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  "/api/v1/resources":
+    get:
+      summary: Read resources
+      operationId: get__api_v1_resources
+      description: CPU and memory cover HomeCortex processes. Network counters are
+        host-wide. Runtime storage footprint is cached for 30 seconds. Byte quantities
+        and bytes-per-second rates are explicit in field names. NPU observations
+        read Linux CDSP remoteproc state and maximum valid NSP thermal temperature.
+        Booted firmware does not prove inference activity. Utilization is null
+        when no supported counter is available; workload remains unobserved.
+      responses:
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid request
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication required
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Forbidden client, host or origin
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Resource not found
+        '422':
+          description: Invalid configuration or fields
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid configuration or fields
+        '426':
+          description: HTTPS required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: HTTPS required
+        '500':
+          description: Operation failed
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Operation failed
+        '502':
+          description: Upstream service unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Upstream service unavailable
+        '503':
+          description: Authentication or resource unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication or resource unavailable
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Resources"
+              example:
+                time: '2026-10-23T10:00:00Z'
+                cpu_percent: 3.2
+                memory_bytes: 1073741824
+                memory_total_bytes: 16777216000
+                model_memory_bytes: 0
+                storage_used_bytes: 10737418240
+                storage_total_bytes: 1000000000000
+                homecortex_storage_bytes: 52428800
+                network_receive_bps: 1024
+                network_transmit_bps: 512
+                network_scope: host
+                process_scope: homecortex
+                npu:
+                  status: running
+                  name: Qualcomm Hexagon (CDSP)
+                  firmware_state: running
+                  temperature_celsius: 36.4
+                  temperature_sensors: 6
+                  utilization_percent: null
+                  workload_status: unobserved
+  "/api/v1/backups":
+    get:
+      summary: List recovery archives
+      operationId: get__api_v1_backups
+      description: List recovery archives. Requires the administrator role.
+      responses:
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid request
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication required
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Forbidden client, host or origin
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Resource not found
+        '422':
+          description: Invalid configuration or fields
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid configuration or fields
+        '426':
+          description: HTTPS required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: HTTPS required
+        '500':
+          description: Operation failed
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Operation failed
+        '502':
+          description: Upstream service unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Upstream service unavailable
+        '503':
+          description: Authentication or resource unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication or resource unavailable
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  backups:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/Backup"
+    post:
+      summary: Create recovery archive
+      operationId: post__api_v1_backups
+      description: Archives include .env secrets and are stored locally with mode
+        0600. Control Plane tokens and certificates are deliberately excluded.
+      responses:
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid request
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication required
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Forbidden client, host or origin
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Resource not found
+        '422':
+          description: Invalid configuration or fields
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid configuration or fields
+        '426':
+          description: HTTPS required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: HTTPS required
+        '500':
+          description: Operation failed
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Operation failed
+        '502':
+          description: Upstream service unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Upstream service unavailable
+        '503':
+          description: Authentication or resource unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication or resource unavailable
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Backup"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                include_tts_cache:
+                  type: boolean
+                  default: false
+  "/api/v1/backups/{name}/restore":
+    post:
+      summary: Restore recovery archive
+      operationId: post__api_v1_backups_name_restore
+      description: Creates a pre-restore recovery point, restores allow-listed paths
+        and restarts Kira. Active conversations are interrupted.
+      responses:
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid request
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication required
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Forbidden client, host or origin
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Resource not found
+        '422':
+          description: Invalid configuration or fields
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid configuration or fields
+        '426':
+          description: HTTPS required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: HTTPS required
+        '500':
+          description: Operation failed
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Operation failed
+        '502':
+          description: Upstream service unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Upstream service unavailable
+        '503':
+          description: Authentication or resource unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication or resource unavailable
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+      parameters:
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: "^homecortex-.*\\.zip$"
+  "/api/v1/chat":
+    post:
+      summary: Proxy conversation to Kira
+      operationId: post__api_v1_chat
+      description: The Core credential is read from .env on the server and never exposed
+        to the browser. Returns the Core JSON response, including reply or error.
+      responses:
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid request
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication required
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Forbidden client, host or origin
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Resource not found
+        '422':
+          description: Invalid configuration or fields
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid configuration or fields
+        '426':
+          description: HTTPS required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: HTTPS required
+        '500':
+          description: Operation failed
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Operation failed
+        '502':
+          description: Upstream service unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Upstream service unavailable
+        '503':
+          description: Authentication or resource unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication or resource unavailable
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - text
+              properties:
+                text:
+                  type: string
+                  minLength: 1
+                room:
+                  type: string
+                  default: chat
+              example:
+                text: Bonjour Kira
+                room: salon
+  "/api/v1/openapi":
+    get:
+      summary: Download the OpenAPI contract
+      operationId: get__api_v1_openapi
+      description: Download the OpenAPI contract. Requires the administrator role.
+      responses:
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid request
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication required
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Forbidden client, host or origin
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Resource not found
+        '422':
+          description: Invalid configuration or fields
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid configuration or fields
+        '426':
+          description: HTTPS required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: HTTPS required
+        '500':
+          description: Operation failed
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Operation failed
+        '502':
+          description: Upstream service unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Upstream service unavailable
+        '503':
+          description: Authentication or resource unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication or resource unavailable
+        '200':
+          description: OpenAPI YAML
+          content:
+            application/yaml:
+              schema:
+                type: string
+  "/auth/session":
+    get:
+      summary: Read session status
+      operationId: get__auth_session
+      description: Public bootstrap status. Reveals only authentication status, transport
+        and local scope. No protected resource data.
+      responses:
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid request
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication required
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Forbidden client, host or origin
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Resource not found
+        '422':
+          description: Invalid configuration or fields
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid configuration or fields
+        '426':
+          description: HTTPS required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: HTTPS required
+        '500':
+          description: Operation failed
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Operation failed
+        '502':
+          description: Upstream service unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Upstream service unavailable
+        '503':
+          description: Authentication or resource unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication or resource unavailable
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Session"
+      security: []
+    post:
+      summary: Sign in
+      operationId: post__auth_session
+      description: Requires an administrator Bearer token. Limited to ten attempts
+        per minute per process and 64 active sessions. Issues a Secure, HttpOnly,
+        SameSite=Strict browser cookie valid for eight hours. Tokens must never appear
+        in URLs or browser storage.
+      responses:
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid request
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication required
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Forbidden client, host or origin
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Resource not found
+        '422':
+          description: Invalid configuration or fields
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid configuration or fields
+        '426':
+          description: HTTPS required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: HTTPS required
+        '500':
+          description: Operation failed
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Operation failed
+        '502':
+          description: Upstream service unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Upstream service unavailable
+        '503':
+          description: Authentication or resource unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication or resource unavailable
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Session"
+        '429':
+          description: Sign-in limit or session capacity exceeded
+      security:
+      - bearerAuth: []
+    delete:
+      summary: Sign out
+      operationId: delete__auth_session
+      description: Public, idempotent same-origin endpoint. Revokes only the presented
+        browser session and expires its cookie; cannot change other sessions.
+      responses:
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid request
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication required
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Forbidden client, host or origin
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Resource not found
+        '422':
+          description: Invalid configuration or fields
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Invalid configuration or fields
+        '426':
+          description: HTTPS required
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: HTTPS required
+        '500':
+          description: Operation failed
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Operation failed
+        '502':
+          description: Upstream service unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Upstream service unavailable
+        '503':
+          description: Authentication or resource unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              example:
+                error: Authentication or resource unavailable
+        '204':
+          description: Session revoked
+      security: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Dedicated Control Plane token, separate from KIRA_API_TOKEN.
+    browserSession:
+      type: apiKey
+      in: cookie
+      name: __Host-homecortex-session
+  schemas:
+    Error:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: string
+        fields:
+          type: object
+          additionalProperties:
+            type: string
+    Settings:
+      type: object
+      required:
+      - values
+      - fields
+      - restart_required
+      properties:
+        values:
+          type: object
+          additionalProperties:
+            oneOf:
+            - type: string
+            - type: number
+            - type: boolean
+        fields:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Field"
+        restart_required:
+          type: boolean
+    Field:
+      type: object
+      required:
+      - key
+      - group
+      - type
+      - default
+      properties:
+        key:
+          type: string
+        group:
+          type: string
+          enum:
+          - intelligence
+          - voice
+          - memory
+          - home
+        type:
+          type: string
+          enum:
+          - string
+          - boolean
+          - number
+          - integer
+          - select
+        default:
+          oneOf:
+          - type: string
+          - type: number
+          - type: boolean
+        min:
+          type: number
+        max:
+          type: number
+        options:
+          type: array
+          items:
+            type: string
+    File:
+      type: object
+      required:
+      - content
+      properties:
+        content:
+          type: string
+        path:
+          type: string
+        file:
+          type: object
+          additionalProperties: true
+    FileWrite:
+      type: object
+      required:
+      - content
+      properties:
+        content:
+          type: string
+          minLength: 1
+          maxLength: 1048576
+      example:
+        content: |
+          language: fr
+          llm:
+            model: qwen2.5:3b
+    Save:
+      type: object
+      properties:
+        status:
+          type: string
+        restart_required:
+          type: boolean
+    SettingsPatch:
+      type: object
+      additionalProperties: false
+      required:
+      - changes
+      properties:
+        changes:
+          type: object
+          minProperties: 1
+          additionalProperties:
+            oneOf:
+            - type: string
+            - type: number
+            - type: boolean
+      example:
+        changes:
+          llm.temperature: 0.5
+          llm.context_size: 4096
+    Service:
+      type: object
+      required:
+      - id
+      - name
+      - state
+      - healthy
+      - managed
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        state:
+          type: string
+          enum:
+          - healthy
+          - offline
+          - degraded
+          - unconfigured
+          - unknown
+        healthy:
+          type: boolean
+        managed:
+          type: boolean
+        latency_ms:
+          type: integer
+        last_checked:
+          type: string
+          format: date-time
+        details:
+          type: object
+          additionalProperties: true
+        error:
+          type: string
+    Backup:
+      type: object
+      properties:
+        name:
+          type: string
+        size:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        includes_tts_cache:
+          type: boolean
+        includes_secrets:
+          type: boolean
+    Session:
+      type: object
+      properties:
+        authenticated:
+          type: boolean
+        role:
+          type: string
+          enum:
+          - administrator
+        transport:
+          type: string
+          enum:
+          - https
+        local_only:
+          type: boolean
+          description: False only when private LAN access was explicitly enabled.
+    Resources:
+      type: object
+      properties:
+        npu:
+          "$ref": "#/components/schemas/NPU"
+        cpu_percent:
+          type: number
+        memory_bytes:
+          type: number
+        memory_total_bytes:
+          type: number
+        model_memory_bytes:
+          type: number
+        storage_used_bytes:
+          type: number
+        storage_total_bytes:
+          type: number
+        homecortex_storage_bytes:
+          type: number
+        network_receive_bps:
+          type: number
+        network_transmit_bps:
+          type: number
+        time:
+          type: string
+          format: date-time
+        network_scope:
+          type: string
+          enum:
+          - host
+        process_scope:
+          type: string
+          enum:
+          - homecortex
+    NPU:
+      type: object
+      required: [status, name, firmware_state, temperature_celsius, temperature_sensors, utilization_percent, workload_status]
+      properties:
+        status:
+          type: string
+          enum: [running, offline, unknown, not_detected, unsupported]
+          description: CDSP firmware observation, not an inference health check.
+        name:
+          type: string
+          description: Identified accelerator family; empty if not identified.
+        firmware_state:
+          type: string
+          nullable: true
+          description: Raw kernel remoteproc state, or null if unreadable.
+        temperature_celsius:
+          type: number
+          nullable: true
+          description: Maximum readable NSP sensor temperature; null if unavailable.
+          minimum: -40
+          maximum: 150
+        temperature_sensors:
+          type: integer
+          minimum: 0
+          description: Number of valid NSP sensor readings used for the maximum.
+        utilization_percent:
+          type: number
+          nullable: true
+          minimum: 0
+          maximum: 100
+          description: Currently always null; no supported utilization counter is observed.
+        workload_status:
+          type: string
+          enum: [unobserved]
+          description: No inference tracing is performed; never inferred from firmware state.

@@ -14,6 +14,7 @@ dependencies = [
   "python-multipart==0.0.22",
   "PyYAML==6.0.3",
   "requests==2.33.0",
+  "httpx==0.28.1",
   "ollama==0.6.1",
   "numpy==2.4.3",
   "librosa==0.11.0",
@@ -42,3 +43,36 @@ observability = [
 
 [tool.setuptools]
 py-modules = ["server"]
+
+[tool.ruff]
+required-version = "==0.17.3"
+target-version = "py314"
+
+[dependency-groups]
+quality = [
+  "coverage==7.13.0",
+  "mypy==2.4.1",
+  "ruff==0.17.3",
+  "types-PyYAML==6.0.12.20261206",
+  "types-requests==2.33.0.20261030",
+  "fastapi==0.135.2",
+  "httpx==0.28.1",
+  "python-dotenv==1.2.2",
+  "PyYAML==6.0.3",
+  "requests==2.33.0",
+  "uvicorn==0.42.0",
+  "ollama==0.6.1",
+  "numpy==2.4.3",
+]
+
+[tool.mypy]
+python_version = "3.14"
+explicit_package_bases = true
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+show_error_codes = true
+
+[[tool.mypy.overrides]]
+module = ["librosa", "librosa.*", "mlx_whisper", "mlx_whisper.*", "faster_whisper", "faster_whisper.*", "pywhispercpp", "pywhispercpp.*", "pyannote", "pyannote.*", "torchaudio", "torchaudio.*", "TTS", "TTS.*", "piper", "piper.*", "huggingface_hub", "huggingface_hub.*", "llama_cpp", "llama_cpp.*", "openai", "openai.*"]
+ignore_missing_imports = true

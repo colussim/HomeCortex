@@ -4,6 +4,7 @@
 # ══════════════════════════════════════════════════════════════════════════════
 
 language: en
+wake_only_prefixes: ["hey", "hi", "hello"]
 language_name: "English"
 
 whisper_hint_base: "turn on, turn off, open, close, dim, lights, thermostat, LoRa, gateway, Zigbee"
@@ -22,6 +23,25 @@ ha_action_verbs:
   - "deactivate"
   - "raise"
   - "lower"
+
+ha_command_prefixes:
+  - "please"
+  - "can you"
+  - "could you"
+  - "would you"
+  - "can you please"
+  - "could you please"
+ha_command_negations: ["not", "never", "dont", "don"]
+ha_command_question_markers: ["why", "in your opinion", "should i", "should we", "do you think", "what if", "is it better", "explain"]
+ha_lights_on_verbs: ["turn on", "switch on", "activate"]
+ha_lights_off_verbs: ["turn off", "switch off", "deactivate"]
+thinking_response: "Let me think."
+ha_uncertain_action_prefixes: ["turn", "switch"]
+ha_generic_targets: ["lamp", "lamps", "light", "lights", "shutter", "shutters", "blind", "blinds", "socket", "sockets", "heating"]
+ha_target_articles: ["the", "a", "an"]
+ha_named_action_completed: "Done."
+ha_named_action_failed: "I could not control that light."
+ha_missing_action_reply: "I missed the action. Please repeat the full command."
 
 time_keywords:
   - "what time"
@@ -434,3 +454,28 @@ ddg_locale:           "en-us"
 search_timeout:       "The search took too long, please try again."
 search_error:         "Unable to perform the search: {error}"
 search_not_found:     "I could not find any information about {query}."
+
+explicit_memory:
+  remember:
+  - remember that
+  - note that
+  replace:
+  - correct my last memory
+  - replace my last memory with
+  recall:
+  - what have you remembered here
+  - what do you remember here
+  - what do you remember
+  forget:
+  - forget my last memory
+  - delete my last memory
+  saved: Noted for our conversations here.
+  replaced: I corrected the last memory saved here.
+  forgotten: I forgot the last memory saved here.
+  empty: I have no explicit memories of our conversations here.
+  invalid: Provide a nonempty memory of at most 500 characters on one line.
+  full: Memory here is full. Say "Forget my last memory" before adding another one.
+  failed: I could not change or read memory. Please try again later.
+  recalled: 'Here are the most recent memories you asked me to keep here:
+
+    {items}'

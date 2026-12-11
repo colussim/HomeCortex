@@ -153,7 +153,7 @@ else
   echo "Preserving installed configuration, prompts, secrets and data."
 fi
 
-for path in server.py backends services; do
+for path in server.py backends services transport; do
   if [ -e "$SCRIPT_DIR/$path" ]; then
     cp -R "$SCRIPT_DIR/$path" "$INSTALL_DIR/app/"
   fi

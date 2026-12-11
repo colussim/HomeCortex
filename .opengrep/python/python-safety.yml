@@ -1,0 +1,23 @@
+rules:
+  - id: python.no-disabled-tls
+    languages: [python]
+    severity: ERROR
+    message: Preserve certificate and hostname verification for external TLS connections.
+    metadata:
+      category: security
+      classification: tls-verification-alert
+    pattern-either:
+      - pattern: $CLIENT.$METHOD(..., verify=False, ...)
+      - pattern: ssl._create_unverified_context(...)
+      - pattern: $CONTEXT.check_hostname = False
+      - pattern: $CONTEXT.verify_mode = ssl.CERT_NONE
+  - id: python.no-dynamic-code
+    languages: [python]
+    severity: ERROR
+    message: Review dynamic execution of text as application code.
+    metadata:
+      category: security
+      classification: code-execution-alert
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)

@@ -1,0 +1,35 @@
+/* Author: Emmanuel COLUSSI */
+/* Copyright (c) 2026 Emmanuel COLUSSI */
+/* SPDX-License-Identifier: MIT */
+
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+button,
+a,
+summary,
+select,
+input[type="radio"],
+input[type="checkbox"] {
+  cursor: pointer;
+}
+button:disabled,
+input:disabled,
+select:disabled {
+  cursor: not-allowed;
+}
+textarea {
+  resize: vertical;
+}
+[hidden] {
+  display: none !important;
+}

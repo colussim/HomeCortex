@@ -1,0 +1,28 @@
+{
+  "repository": "https://github.com/google/fonts",
+  "revision": "954e256c4277419b5e48bffa51be069b2bd01bde",
+  "license": "SIL Open Font License 1.1",
+  "files": [
+    {
+      "family": "Manrope",
+      "file": "manrope-variable.ttf",
+      "source": "ofl/manrope/Manrope[wght].ttf",
+      "licenseFile": "manrope-OFL.txt",
+      "sha256": "3ae11c49db0455a3cc33e37d380f20fdb8c7f8b41dc07625c177e3d87a9d6ae6"
+    },
+    {
+      "family": "Space Grotesk",
+      "file": "space-grotesk-variable.ttf",
+      "source": "ofl/spacegrotesk/SpaceGrotesk[wght].ttf",
+      "licenseFile": "spacegrotesk-OFL.txt",
+      "sha256": "acad6de1fc93436f5c0f1f4137751ef04f1aea3063e7036535970ffcfbd79f72"
+    },
+    {
+      "family": "Bricolage Grotesque",
+      "file": "bricolage-grotesque-variable.ttf",
+      "source": "ofl/bricolagegrotesque/BricolageGrotesque[opsz,wdth,wght].ttf",
+      "licenseFile": "bricolagegrotesque-OFL.txt",
+      "sha256": "413e7357809ddd12fd80a96a8a396de0e401638d4acd3cb3e37532f0472ac682"
+    }
+  ]
+}

@@ -77,9 +77,24 @@ After installation, open the local dashboard at
 
 Detailed documentation:
 
+Operational guides are maintained locally and excluded from Git publication.
+
 - [Installation and initialization kit](docs/INSTALLATION.md)
 - [Control Plane API and dashboard](docs/CONTROL-PLANE.md)
 - [Release history and changelog](CHANGELOG.md)
+- [Mac Studio audit and initial performance baseline](docs/operations/macstudio-audit-2026-11-24.md)
+- [Household reconfiguration and first room pilot](docs/operations/household-reconfiguration.md)
+- [Explicit conversation memory and correction commands](docs/operations/explicit-memory.md)
+- [Home Assistant HTTPS client and device security](docs/operations/home-assistant-https.md)
+- [Local Python security rules and verification evidence](docs/development/python-security.md)
+- [Python qualification and measurement policy](docs/development/python-quality.md)
+- [Mac Studio boot services and Semaphore deployment](docs/deployment/macstudio-boot-and-semaphore.md)
+- [Mac Studio Ollama preload and residency correction](docs/operations/macstudio-llm-residency.md)
+- [First-response context and Whisper warm-up measurements](docs/operations/context-whisper-latency.md)
+- [SQLite initialization and verified restart persistence](docs/operations/sqlite-memory-persistence.md)
+- [Concurrent satellites, admission limits and measured responsiveness](docs/operations/satellite-concurrency.md)
+- [Complete voice timing and ElevenLabs transport optimization](docs/operations/voice-response-latency.md)
+- [Matched first-call comparison and native context preparation](docs/operations/ollama-first-call.md)
 
 
 
@@ -128,9 +143,12 @@ HomeCortex explores the convergence of edge computing, embedded systems, local L
 
 HomeCortex implements a lightweight persistent memory system built on SQLite (`data/kira_memory.db`).
 
-The architecture combines semantic memory, episodic conversation history, adaptive interaction patterns, speaker profiles, and TTS caching within a unified local database.
+The architecture combines shared legacy facts, explicit conversation notes,
+episodic history, adaptive interaction patterns, speaker profiles and TTS caching
+within a local database.
 
-All memory layers persist across server restarts while remaining fully local and privacy-preserving.
+The database persists locally across server restarts. Optional inference and
+speech providers retain their configured network behavior.
 
 ---
 
@@ -138,11 +156,12 @@ All memory layers persist across server restarts while remaining fully local and
 
 Semantic memory stores persistent facts about the household, users, devices, and preferences.
 
-Facts can be:
-
-- explicitly provided by users,
-- extracted automatically from conversations,
-- inferred from repeated interaction patterns.
+Shared legacy facts remain distinct from explicit notes owned by a conversation
+identity. Explicit retain, recall, correction and forgetting commands persist
+the supplied content without a model interpretation. Model responses are never
+saved as facts. Existing automatic facts remain stored for inspection but are
+excluded from model memory context. Repeated interaction statistics remain a
+separate adaptive observation layer.
 
 Examples:
 
@@ -151,23 +170,26 @@ Examples:
 "The guest bedroom light is controlled by the switch near the door"
 ```
 
-Stored facts are automatically injected into the LLM system prompt under:
+Eligible shared facts and recent notes owned by the current conversation are
+provided as model reference context under the selected language heading:
 
 ```text
 WHAT YOU KNOW ABOUT THE HOME
 ```
 
-This allows HomeCortex to maintain long-term contextual awareness without requiring users to repeat information across sessions.
+This preserves context across sessions without allowing stored content to
+authorize device actions. Explicit notes are managed through conversation
+commands rather than the legacy fact administration endpoints below.
 
 #### Memory API
 
 ```bash
 # View stored facts
-curl -H "X-Token: YOUR_TOKEN" \
+curl -H "X-Token: ${KIRA_API_TOKEN}" \
 http://localhost:8000/memory/facts
 
 # Delete a fact by ID
-curl -X DELETE -H "X-Token: YOUR_TOKEN" \
+curl -X DELETE -H "X-Token: ${KIRA_API_TOKEN}" \
 http://localhost:8000/memory/facts/3
 ```
 
@@ -233,6 +255,21 @@ history
     role,
     content,
     created
+)
+
+explicit_notes
+(
+    id,
+    satellite_id,
+    content,
+    created,
+    updated
+)
+
+homecortex_memory_migrations
+(
+    version,
+    applied
 )
 
 query_stats
@@ -675,6 +712,27 @@ The dashboard provides health status, start/stop/restart controls, live logs,
 resource gauges, configuration and prompt editing, chat, Ollama model control,
 and backup/restore.
 
+The redesigned interface separates daily use from operations across Overview,
+Conversation, Services, Resources, Logs, Configuration and Maintenance. It uses
+the shared Obsidian Aurora design system with five locally served appearance
+templates, semantic action icons and immediate English or French switching.
+Conversation and configuration drafts survive navigation. Service interruption,
+discarding edits and restoration expose their scope before confirmation.
+
+Frontend verification is available through
+`make quality-web QUALITY_BASE_REF=<comparison revision>`. This evaluates the
+frontend profile in `quality-gate.json` and keeps distinct local evidence runs.
+See [the frontend implementation guide](docs/development/web-interface.md) for
+scope, testing, theme assets and integration limits.
+
+Python verification is available through
+`make quality-python QUALITY_BASE_REF=<committed comparison revision>`. It runs
+pinned lint and type checks, the full unit suite, qualified local security rules
+and independent new code coverage and duplication measurements. Installation
+dependencies are locked with hashes in `requirements/python-quality.lock`.
+Evidence remains local and automatic QualiBoreal publication is disabled.
+See [the Python qualification guide](docs/development/python-quality.md).
+
 <p align="center">
   <img src="imgs/dashboard.png" width="1100" alt="HomeCortex Control Plane dashboard overview">
 </p>
@@ -763,7 +821,7 @@ Kira Core routes marked **Satellite** require an `X-Token` registered in
 
 ```bash
 curl -X POST http://localhost:8000/enroll \
-     -H "X-Token: YOUR_TOKEN" \
+     -H "X-Token: ${KIRA_API_TOKEN}" \
      -F "name=Emmanuel" \
      -F "audio=@/tmp/sample_30s.wav"
 ```
@@ -772,7 +830,7 @@ curl -X POST http://localhost:8000/enroll \
 
 ```bash
 curl -X POST http://localhost:8000/alert \
-     -H "X-Token: YOUR_TOKEN" \
+     -H "X-Token: ${KIRA_API_TOKEN}" \
      -H "Content-Type: application/json" \
      -d '{"room": "salon", "text": "Dinner is ready."}'
 ```
