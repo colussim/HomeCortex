@@ -144,6 +144,13 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertLess(len(reply), 450)
             self.assertEqual(len(result['sources']), 2)
 
+    async def test_excerpt_prefers_a_domain_named_in_the_product_question(self):
+        sources = [{'title': 'Other overview', 'url': 'https://unrelated.org/overview', 'excerpt': 'The listed values are 123456789 and 987654321.'}, {'title': 'Example charging', 'url': 'https://www.example.org/charging', 'excerpt': 'Example E charges in 30 minutes at 11 kW.'}]
+        with patch.object(self.server, '_chat_llm', return_value={'content': ''}):
+            reply = self.server._search_tool_reply({'status': 'found', 'answer': '', 'sources': sources}, 'What is the charging time for the Example E?')
+        self.assertIn('https://www.example.org/charging', reply)
+        self.assertNotIn('unrelated.org', reply)
+
     async def test_announcements_reject_empty_admin_configuration_and_invalid_input_before_work(self):
         self.server.API_TOKEN = ""
         response = await self.client.post("/alert", json={"text": "Synthetic"})

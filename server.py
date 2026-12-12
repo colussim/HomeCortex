@@ -8,6 +8,7 @@ import importlib
 import json
 import logging
 import os
+import re
 import secrets
 import sqlite3
 import subprocess
@@ -894,7 +895,11 @@ def _search_tool_reply(result: dict, question: str) -> str:
     if not reply:
         if not sources:
             return LANG.tool_no_result
-        source = max(sources, key=lambda item: sum(char.isdecimal() for char in item["excerpt"]))
+        query_words = set(re.findall(r"\w+", question.casefold()))
+        source = max(sources, key=lambda item: (
+            item["url"].split("/")[2].split(".")[-2].casefold() in query_words,
+            sum(char.isdecimal() for char in item["excerpt"]),
+        ))
         excerpt = source["excerpt"]
         if len(excerpt) > 320:
             excerpt = excerpt[:320].rsplit(" ", 1)[0] + "..."
