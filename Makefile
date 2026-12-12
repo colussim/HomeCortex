@@ -40,3 +40,18 @@ quality-python:
 
 install-opengrep:
 	$(PYTHON) scripts/install_opengrep.py
+
+.PHONY: lint-go test-go test-sast-go sast-go
+
+lint-go:
+	cd control-plane && golangci-lint run .
+
+test-go:
+	mkdir -p .local/reports/go-quality
+	cd control-plane && go test -race -coverprofile=../.local/reports/go-quality/coverage.out .
+
+test-sast-go:
+	node scripts/check-go-sast.mjs --test
+
+sast-go:
+	node scripts/check-go-sast.mjs

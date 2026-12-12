@@ -12,7 +12,8 @@ fi
 (cd "$WEB_DIR" && npm run build)
 
 GOCACHE=${GOCACHE:-/tmp/homecortex-go-cache}
-export GOCACHE
+GOTOOLCHAIN=go1.27.5
+export GOCACHE GOTOOLCHAIN
 (cd "$GO_DIR" && go build -trimpath -o homecortex-control .)
 
 echo "Control Plane built: $GO_DIR/homecortex-control"

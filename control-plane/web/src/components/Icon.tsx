@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: MIT
 
 const paths = {
+  key: 'M14 14a6 6 0 1 0-4-4l-7 7v4h4v-3h3v-3l4-1 M17 7h.01',
+  signOut: 'M9 3H4v18h5 M13 8l5 4-5 4 M8 12h13',
   overview: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   chat: 'M21 11a8 8 0 0 1-8 8H6l-4 3V11a8 8 0 0 1 8-8h3a8 8 0 0 1 8 8Z M7 9h10 M7 13h6',
   services: 'M4 3h16v7H4z M4 14h16v7H4z M8 6.5h.01 M8 17.5h.01 M15 6.5h2 M15 17.5h2',

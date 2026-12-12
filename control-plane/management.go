@@ -1,7 +1,12 @@
+// Module name: HomeCortex Control Plane
+// Author: Emmanuel COLUSSI
+// Description: Provides management behavior.
+// Version: Git revision
+// Copyright (c) 2026 Emmanuel COLUSSI
+// SPDX-License-Identifier: MIT
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -47,6 +52,8 @@ func (s *server) editableFile(id string) (editableFile, string, bool) {
 }
 
 func (s *server) handleGetEditableFile(w http.ResponseWriter, r *http.Request) {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
 	definition, path, ok := s.editableFile(r.PathValue("id"))
 	if !ok {
 		writeError(w, http.StatusNotFound, "unknown editable file")
@@ -54,18 +61,29 @@ func (s *server) handleGetEditableFile(w http.ResponseWriter, r *http.Request) {
 	}
 	content, err := os.ReadFile(path)
 	if err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
+		writeError(w, http.StatusNotFound, "file is unavailable")
 		return
 	}
+	w.Header().Set("ETag", configETag(content))
 	writeJSON(w, http.StatusOK, map[string]any{
-		"file": definition, "content": string(content),
+		"file": definition, "content": string(content), "path": definition.Path,
 	})
 }
 
 func (s *server) handlePutEditableFile(w http.ResponseWriter, r *http.Request) {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
 	definition, path, ok := s.editableFile(r.PathValue("id"))
 	if !ok {
 		writeError(w, http.StatusNotFound, "unknown editable file")
+		return
+	}
+	existing, err := os.ReadFile(path)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "file is unavailable")
+		return
+	}
+	if !requireRevision(w, r, existing) {
 		return
 	}
 	var request struct {
@@ -86,44 +104,51 @@ func (s *server) handlePutEditableFile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := atomicWriteWithBackup(path, []byte(request.Content), 0o640); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeError(w, http.StatusInternalServerError, "cannot save file")
 		return
 	}
+	w.Header().Set("ETag", configETag([]byte(request.Content)))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status": "saved", "restart_required": true, "file": definition,
 	})
 }
 
+func configuredLLM(path string) (string, string, error) {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return "", "", err
+	}
+	doc, err := parseConfig(content)
+	if err != nil {
+		return "", "", err
+	}
+	var config struct {
+		LLM struct {
+			Backend string `yaml:"backend"`
+			Model   string `yaml:"model"`
+		} `yaml:"llm"`
+	}
+	if err := doc.Decode(&config); err != nil {
+		return "", "", fmt.Errorf("invalid llm configuration")
+	}
+	if config.LLM.Backend == "" {
+		config.LLM.Backend = "ollama"
+	}
+	if config.LLM.Model == "" {
+		return "", "", fmt.Errorf("llm.model is not configured")
+	}
+	return config.LLM.Backend, config.LLM.Model, nil
+}
+
 func configuredOllamaModel(path string) (string, error) {
-	file, err := os.Open(path)
+	backend, model, err := configuredLLM(path)
 	if err != nil {
 		return "", err
 	}
-	defer file.Close()
-
-	inLLM := false
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		line := scanner.Text()
-		trimmed := strings.TrimSpace(strings.SplitN(line, "#", 2)[0])
-		if trimmed == "" {
-			continue
-		}
-		if !strings.HasPrefix(line, " ") && strings.HasSuffix(trimmed, ":") {
-			inLLM = trimmed == "llm:"
-			continue
-		}
-		if inLLM && strings.HasPrefix(trimmed, "model:") {
-			model := strings.Trim(strings.TrimSpace(strings.TrimPrefix(trimmed, "model:")), `"'`)
-			if model != "" {
-				return model, nil
-			}
-		}
+	if backend != "ollama" {
+		return "", fmt.Errorf("the configured LLM backend is not Ollama")
 	}
-	if err := scanner.Err(); err != nil {
-		return "", err
-	}
-	return "", fmt.Errorf("llm.model is not configured")
+	return model, nil
 }
 
 func (s *server) ollamaRequest(ctx context.Context, method, path string, body any) (*http.Response, error) {
@@ -144,17 +169,20 @@ func (s *server) ollamaRequest(ctx context.Context, method, path string, body an
 }
 
 func (s *server) ollamaModelStatus(ctx context.Context) (map[string]any, error) {
-	model, err := configuredOllamaModel(filepath.Join(s.root, "config", "kira.yaml"))
+	backend, model, err := configuredLLM(filepath.Join(s.root, "config", "kira.yaml"))
 	if err != nil {
 		return nil, err
 	}
-	result := map[string]any{"model": model, "loaded": false}
+	result := map[string]any{"backend": backend, "model": model, "loaded": false}
+	if backend != "ollama" {
+		return result, nil
+	}
 	response, err := s.ollamaRequest(ctx, http.MethodGet, "/api/ps", nil)
 	if err != nil {
 		result["engine_online"] = false
 		return result, nil
 	}
-	defer response.Body.Close()
+	defer closeResource(response.Body)
 	result["engine_online"] = response.StatusCode == http.StatusOK
 	var payload struct {
 		Models []struct {
@@ -202,10 +230,10 @@ func (s *server) setOllamaModelState(ctx context.Context, model string, load boo
 	if err != nil {
 		return err
 	}
-	defer response.Body.Close()
+	defer closeResource(response.Body)
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		message, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
-		return fmt.Errorf("Ollama returned %s: %s", response.Status, strings.TrimSpace(string(message)))
+		return fmt.Errorf("ollama returned %s: %s", response.Status, strings.TrimSpace(string(message)))
 	}
 	return nil
 }
@@ -294,9 +322,9 @@ func (s *server) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
 		switch {
 		case memoryBytes >= 32<<30:
-			profile, recommendation = "apple-silicon-performance", "Models up to 7B are suitable; larger models depend on available unified memory."
+			profile, recommendation = "apple-silicon-performance", "Models up to 7B are suitable. Larger models depend on available unified memory."
 		case memoryBytes >= 16<<30:
-			profile, recommendation = "apple-silicon-balanced", "Prefer 3B models; 7B models may be slower with long contexts."
+			profile, recommendation = "apple-silicon-balanced", "Prefer 3B models. 7B models may be slower with long contexts."
 		default:
 			profile, recommendation = "apple-silicon-light", "Prefer compact models and a reduced context window."
 		}
@@ -311,18 +339,19 @@ func (s *server) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 }
 
 type resourceSnapshot struct {
-	Time                   time.Time `json:"time"`
-	CPUPercent             float64   `json:"cpu_percent"`
-	MemoryBytes            uint64    `json:"memory_bytes"`
-	MemoryTotalBytes       uint64    `json:"memory_total_bytes"`
-	ModelMemoryBytes       uint64    `json:"model_memory_bytes"`
-	StorageUsedBytes       uint64    `json:"storage_used_bytes"`
-	StorageTotalBytes      uint64    `json:"storage_total_bytes"`
-	HomeCortexStorageBytes uint64    `json:"homecortex_storage_bytes"`
-	NetworkReceiveBPS      float64   `json:"network_receive_bps"`
-	NetworkTransmitBPS     float64   `json:"network_transmit_bps"`
-	NetworkScope           string    `json:"network_scope"`
-	ProcessScope           string    `json:"process_scope"`
+	Time                   time.Time   `json:"time"`
+	CPUPercent             float64     `json:"cpu_percent"`
+	MemoryBytes            uint64      `json:"memory_bytes"`
+	MemoryTotalBytes       uint64      `json:"memory_total_bytes"`
+	ModelMemoryBytes       uint64      `json:"model_memory_bytes"`
+	StorageUsedBytes       uint64      `json:"storage_used_bytes"`
+	StorageTotalBytes      uint64      `json:"storage_total_bytes"`
+	HomeCortexStorageBytes uint64      `json:"homecortex_storage_bytes"`
+	NetworkReceiveBPS      float64     `json:"network_receive_bps"`
+	NetworkTransmitBPS     float64     `json:"network_transmit_bps"`
+	NetworkScope           string      `json:"network_scope"`
+	ProcessScope           string      `json:"process_scope"`
+	NPU                    npuSnapshot `json:"npu"`
 }
 
 func (s *server) homeCortexProcessUsage(ctx context.Context) (float64, uint64) {
@@ -502,5 +531,6 @@ func (s *server) handleResources(w http.ResponseWriter, r *http.Request) {
 		HomeCortexStorageBytes: homeCortexStorage,
 		NetworkReceiveBPS:      receiveBPS, NetworkTransmitBPS: transmitBPS,
 		NetworkScope: "host", ProcessScope: "homecortex",
+		NPU: readNPU("/sys", runtime.GOOS),
 	})
 }

@@ -1875,8 +1875,12 @@ paths:
                 text:
                   type: string
                   minLength: 1
+                  maxLength: 65536
+                  description: Nonempty text bounded to 65536 UTF8 bytes.
                 room:
                   type: string
+                  maxLength: 128
+                  description: Optional room bounded to 128 UTF8 bytes.
                   default: chat
               example:
                 text: Bonjour Kira

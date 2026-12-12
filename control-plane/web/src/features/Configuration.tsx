@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 import { useEffect, useState } from 'react';
-import { mutate, request } from '../api/client';
+import { requestWithMetadata } from '../api/client';
 import { useInterface } from '../app/InterfaceContext';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
@@ -17,7 +17,7 @@ const files = [
   { id: 'prompt_en', name: 'prompt_en.txt' },
   { id: 'prompt_suffix_en', name: 'prompt_suffix_en.txt' },
 ];
-const emptyFile = { content: '', baseline: '', loading: true, error: null as unknown };
+const emptyFile = { content: '', baseline: '', etag: '', loading: true, error: null as unknown };
 
 export function Configuration() {
   const { t } = useInterface();
@@ -30,10 +30,18 @@ export function Configuration() {
   const dirty = editor.content !== editor.baseline;
   useEffect(() => {
     const controller = new AbortController();
-    request<{ content: string }>(`/api/v1/files/${selected}`, { signal: controller.signal })
-      .then((body) => {
+    requestWithMetadata<{ content: string }>(`/api/v1/files/${selected}`, {
+      signal: controller.signal,
+    })
+      .then(({ body, revision: etag }) => {
         if (!controller.signal.aborted)
-          setEditor({ content: body.content, baseline: body.content, loading: false, error: null });
+          setEditor({
+            content: body.content,
+            baseline: body.content,
+            etag,
+            loading: false,
+            error: null,
+          });
       })
       .catch((error) => {
         if (!controller.signal.aborted)
@@ -64,10 +72,18 @@ export function Configuration() {
   async function save() {
     setSaved(false);
     const content = editor.content;
+    let etag = editor.etag;
     if (
-      await operation.run('save', () => mutate(`/api/v1/files/${selected}`, { content }, 'PUT'))
+      await operation.run('save', async () => {
+        const result = await requestWithMetadata(`/api/v1/files/${selected}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'If-Match': editor.etag },
+          body: JSON.stringify({ content }),
+        });
+        etag = result.revision;
+      })
     ) {
-      setEditor((current) => ({ ...current, baseline: content }));
+      setEditor((current) => ({ ...current, baseline: content, etag }));
       setSaved(true);
     }
   }

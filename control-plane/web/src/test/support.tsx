@@ -97,7 +97,12 @@ export function fixtureResponse(path: string): unknown {
 }
 
 export function response(body: unknown, status = 200): Response {
-  return { ok: status >= 200 && status < 300, status, json: async () => body } as Response;
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: new Headers({ ETag: '"fixture-revision"' }),
+    json: async () => body,
+  } as Response;
 }
 export function deferred<T>() {
   let resolve!: (value: T) => void;

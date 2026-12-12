@@ -169,5 +169,18 @@
   "unitPerSecond": "/s",
   "themeFonts": "Fonts",
   "sourceEvidence": "Information supplied by the service",
-  "testKira": "Test Kira"
+  "testKira": "Test Kira",
+  "signIn": "Sign in",
+  "signOut": "Sign out",
+  "tokenLabel": "Administrator token",
+  "loginTitle": "Welcome home.",
+  "loginIntro": "Sign in to configure and monitor HomeCortex.",
+  "sessionChecking": "Checking your secure session",
+  "loginFailed": "Invalid token or connection unavailable.",
+  "loginLimited": "Too many attempts. Retry in one minute.",
+  "sessionExpired": "Your session has expired. Sign in again.",
+  "sessionUnavailable": "The secure session is unavailable. Try again.",
+  "signOutFailed": "Sign out failed. Try again.",
+  "loginPrivacy": "Your token stays in memory during sign in. The secure session uses an HTTP only cookie.",
+  "secureSession": "HTTPS · Administrator session"
 }

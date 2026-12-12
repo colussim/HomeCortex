@@ -1,3 +1,9 @@
+// Module name: HomeCortex Control Plane
+// Author: Emmanuel COLUSSI
+// Description: Verifies main behavior.
+// Version: Git revision
+// Copyright (c) 2026 Emmanuel COLUSSI
+// SPDX-License-Identifier: MIT
 package main
 
 import (

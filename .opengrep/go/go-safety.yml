@@ -1,0 +1,23 @@
+rules:
+  - id: go.no-disabled-tls
+    languages: [go]
+    severity: ERROR
+    message: Preserve certificate and hostname verification for TLS connections.
+    metadata:
+      category: security
+      classification: tls-verification-alert
+    pattern-either:
+      - pattern: 'tls.Config{..., InsecureSkipVerify: true, ...}'
+      - pattern: '$CONFIG.InsecureSkipVerify = true'
+  - id: go.no-shell-fragments
+    languages: [go]
+    severity: ERROR
+    message: Review shell interpretation before executing command fragments.
+    metadata:
+      category: security
+      classification: shell-execution-alert
+    pattern-either:
+      - pattern: exec.Command("sh", "-c", ...)
+      - pattern: exec.CommandContext($CTX, "sh", "-c", ...)
+      - pattern: exec.Command("bash", "-c", ...)
+      - pattern: exec.CommandContext($CTX, "bash", "-c", ...)

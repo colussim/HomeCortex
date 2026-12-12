@@ -25,6 +25,7 @@ const types = {
   '.png': 'image/png',
   '.json': 'application/json',
 };
+let authenticated = process.env.HOME_CORTEX_PREVIEW_AUTH !== 'required';
 const server = createServer(async (req, res) => {
   res.setHeader(
     'Content-Security-Policy',
@@ -36,6 +37,18 @@ const server = createServer(async (req, res) => {
     res.end(JSON.stringify(body));
   };
   try {
+    if (path === '/auth/session') {
+      if (req.method === 'DELETE') {
+        authenticated = false;
+        res.writeHead(204);
+        res.end();
+      } else {
+        if (req.method === 'POST') authenticated = true;
+        json({ authenticated });
+      }
+      return;
+    }
+    res.setHeader('ETag', '"fixture-revision"');
     if (path === '/api/v1/events' || path === '/api/v1/logs/stream') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
       const message = path.endsWith('/events')

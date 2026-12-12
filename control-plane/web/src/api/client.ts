@@ -11,7 +11,10 @@ export class ApiError extends Error {
   }
 }
 
-export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+export async function requestWithMetadata<T>(
+  path: string,
+  options: RequestInit = {},
+): Promise<{ body: T; revision: string }> {
   const deadline = AbortSignal.timeout(120_000);
   const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
   let response: Response;
@@ -23,6 +26,7 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
   }
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) {
+    if (response.status === 401) window.dispatchEvent(new Event('homecortex:unauthorized'));
     const detail =
       body && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
         ? body.error
@@ -30,15 +34,30 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
     throw new ApiError(response.status, detail);
   }
   if (body === null) throw new ApiError(response.status);
-  return body as T;
+  return { body: body as T, revision: response.headers.get('ETag') ?? '' };
 }
 
-export function mutate<T>(path: string, body?: unknown, method = 'POST'): Promise<T> {
+export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  return (await requestWithMetadata<T>(path, options)).body;
+}
+
+export function mutate<T>(
+  path: string,
+  body?: unknown,
+  method = 'POST',
+  revision?: string,
+): Promise<T> {
   return request<T>(path, {
     method,
     ...(body === undefined
       ? {}
-      : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+      : {
+          headers: {
+            'Content-Type': 'application/json',
+            ...(revision ? { 'If-Match': revision } : {}),
+          },
+          body: JSON.stringify(body),
+        }),
   });
 }
 

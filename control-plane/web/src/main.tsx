@@ -4,6 +4,7 @@
 
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { SessionGate } from './components/SessionGate';
 import { App } from './app/App';
 import { InterfaceProvider } from './app/InterfaceContext';
 import './styles/reset.css';
@@ -20,7 +21,9 @@ import './styles/brand/busy.css';
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <InterfaceProvider>
-      <App />
+      <SessionGate>
+        <App />
+      </SessionGate>
     </InterfaceProvider>
   </StrictMode>,
 );

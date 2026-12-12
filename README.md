@@ -72,8 +72,43 @@ git switch main
 The `main` branch may contain changes that have not yet been released. Use a
 version tag or GitHub Release for stable installations.
 
-After installation, open the local dashboard at
-`http://127.0.0.1:3210`.
+The current development Control Plane serves the React dashboard at
+`https://127.0.0.1:3210` with TLS 1.2 or later and administrator authentication.
+Trust its specific local CA and use the private administrator token to establish
+a browser session. Existing stable release artifacts retain their documented
+transport until upgraded. The server generates local trust material under the
+runtime root in `.control-plane`. Never publish that directory.
+
+The dashboard follows the shared Obsidian Aurora design system, supports five
+appearance templates and switches between French and English. Configuration
+writes use revisions to prevent overwriting another administrator's changes.
+
+Optional Go telemetry exports HTTP durations, status codes and sanitized route
+traces to OpenObserve through verified OTLP HTTPS. It is disabled by default.
+Set `HOME_CORTEX_TELEMETRY_ENABLED=true`,
+`HOME_CORTEX_TELEMETRY_ENDPOINT=https://collector.example/api/default`,
+`HOME_CORTEX_TELEMETRY_AUTH_FILE` and optionally
+`HOME_CORTEX_TELEMETRY_CA_FILE` in the service environment. The authorization
+file must be a regular private file with mode 0600, at most 4096 bytes, containing
+one Basic or Bearer authorization header for a dedicated ingestion identity.
+Never use an administrator credential for ingestion. No token belongs in shell
+arguments, browser storage, configuration exports or application logs.
+
+Telemetry exports no request body, transcript, response body, raw URL, query,
+header, household identity, hostname or configuration content. Trace batches are
+bounded to 256 queued observations and 64 spans per export. Exports time out after
+five seconds and do not retry. Metrics export every thirty seconds. An unavailable
+collector does not block request handling. Failed exports can be dropped. Session
+and API authentication remain independent of collector availability.
+
+For local verification, run `make quality-web QUALITY_BASE_REF=<commit>` and
+`make lint-go test-go test-sast-go sast-go` with the pinned tools available.
+Go uses language 1.27.0, compiler 1.27.5, golangci-lint 2.15.0 and OpenGrep 1.33.1.
+The Go command retains overall coverage and specific security pattern results.
+These commands do not establish a complete consolidated project Quality Gate.
+Python has its independent `make quality-python QUALITY_BASE_REF=<commit>`
+profile. Keep local evidence under `.local/reports` and review each scope
+separately. Automatic QualiBoreal publication remains disabled.
 
 Detailed documentation:
 

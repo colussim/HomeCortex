@@ -169,5 +169,18 @@
   "unitPerSecond": "/s",
   "themeFonts": "Polices",
   "sourceEvidence": "Informations fournies par le service",
-  "testKira": "Tester Kira"
+  "testKira": "Tester Kira",
+  "signIn": "Se connecter",
+  "signOut": "Se déconnecter",
+  "tokenLabel": "Jeton administrateur",
+  "loginTitle": "Bienvenue chez vous.",
+  "loginIntro": "Connectez-vous pour configurer et superviser HomeCortex.",
+  "sessionChecking": "Vérification de votre session sécurisée",
+  "loginFailed": "Jeton invalide ou connexion indisponible.",
+  "loginLimited": "Trop de tentatives. Réessayez dans une minute.",
+  "sessionExpired": "Votre session a expiré. Reconnectez-vous.",
+  "sessionUnavailable": "La session sécurisée est indisponible. Réessayez.",
+  "signOutFailed": "La déconnexion a échoué. Réessayez.",
+  "loginPrivacy": "Votre jeton reste en mémoire pendant la connexion. La session sécurisée utilise un cookie inaccessible au code de la page.",
+  "secureSession": "HTTPS · Session administrateur"
 }

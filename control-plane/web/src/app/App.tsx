@@ -5,9 +5,9 @@
 import { useRef, useState } from 'react';
 import type { Page } from '../api/types';
 import { useInterface } from './InterfaceContext';
-import { themes, type Locale, type Theme } from './preferences';
 import { Button } from '../components/Button';
-import { Dialog } from '../components/Dialog';
+import { InterfaceControls } from '../components/InterfaceControls';
+import { SignOut } from '../components/SessionGate';
 import { Feedback, Loading } from '../components/Feedback';
 import { Overview } from '../features/Overview';
 import { Services } from '../features/Services';
@@ -29,43 +29,10 @@ const navigation: { page: Page; icon: IconName; group: 'daily' | 'operations' }[
   { page: 'maintenance', icon: 'maintenance', group: 'operations' },
 ];
 
-function Appearance({ onClose }: { onClose: () => void }) {
-  const { t, theme, setTheme } = useInterface();
-  return (
-    <Dialog title={t.appearance} onClose={onClose}>
-      <p className="secondary">{t.appearanceIntro}</p>
-      <fieldset className="theme-options">
-        <legend className="sr-only">{t.appearance}</legend>
-        {themes.map((item) => (
-          <label className="theme-option" key={item.id}>
-            <input
-              type="radio"
-              name="appearance"
-              value={item.id}
-              checked={theme === item.id}
-              onChange={() => setTheme(item.id as Theme)}
-            />
-            <span>
-              <strong>{item.id === 'dark' ? 'Obsidian Aurora' : item.name}</strong>
-              <span className="theme-fonts">{item.fonts}</span>
-              <span className="theme-swatches" aria-hidden="true">
-                {item.swatches.map((color) => (
-                  <span key={color} style={{ background: color }} />
-                ))}
-              </span>
-            </span>
-          </label>
-        ))}
-      </fieldset>
-    </Dialog>
-  );
-}
-
 export function App() {
-  const { t, locale, setLocale } = useInterface();
+  const { t } = useInterface();
   const [page, setPage] = useState<Page>('overview');
   const [menuOpen, setMenuOpen] = useState(false);
-  const [appearanceOpen, setAppearanceOpen] = useState(false);
   const content = useRef<HTMLElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
   const state = useOverview();
@@ -138,6 +105,7 @@ export function App() {
           ))}
         </nav>
         <div className="sidebar-foot">
+          <SignOut />
           <p>
             {t.local} · {state.system?.version ?? '…'}
           </p>
@@ -149,22 +117,7 @@ export function App() {
           <p className="breadcrumb">
             HomeCortex <span aria-hidden="true">/</span> {t.tabs[page]}
           </p>
-          <div className="topbar-controls">
-            <label className="locale-field">
-              {t.language}
-              <select
-                className="oa-field"
-                value={locale}
-                onChange={(event) => setLocale(event.target.value as Locale)}
-              >
-                <option value="fr">FR</option>
-                <option value="en">EN</option>
-              </select>
-            </label>
-            <Button icon="settings" onClick={() => setAppearanceOpen(true)}>
-              {t.appearance}
-            </Button>
-          </div>
+          <InterfaceControls />
         </div>
         <main ref={content} id="main-content" className="content" tabIndex={-1}>
           {page !== 'overview' && (
@@ -204,7 +157,6 @@ export function App() {
           </section>
         </main>
       </div>
-      {appearanceOpen && <Appearance onClose={() => setAppearanceOpen(false)} />}
     </div>
   );
 }

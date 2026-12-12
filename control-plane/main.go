@@ -1,26 +1,38 @@
+// Module name: HomeCortex Control Plane
+// Author: Emmanuel COLUSSI
+// Description: Provides main behavior.
+// Version: Git revision
+// Copyright (c) 2026 Emmanuel COLUSSI
+// SPDX-License-Identifier: MIT
 package main
 
 import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"embed"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"go.opentelemetry.io/otel"
 	"io"
 	"io/fs"
-	"log"
+	"log/slog"
 	"mime"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -62,9 +74,22 @@ type server struct {
 	lastNetOut uint64
 	lastDiskAt time.Time
 	lastDisk   uint64
+	configMu   sync.Mutex
+	auth       *adminAuth
+	webDir     string
+	allowLAN   bool
 }
 
 func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if err := runControlPlane(ctx, newServer); err != nil {
+		slog.Error("Control Plane stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func runControlPlane(parent context.Context, factory func(string, string, string) *server) error {
 	defaultRoot := os.Getenv("HOME_CORTEX_ROOT")
 	if defaultRoot == "" {
 		home, _ := os.UserHomeDir()
@@ -74,17 +99,79 @@ func main() {
 	root := flag.String("root", defaultRoot, "HomeCortex runtime root")
 	addr := flag.String("addr", "127.0.0.1:3210", "Control Plane listen address")
 	coreURL := flag.String("core-url", "http://127.0.0.1:8000", "Kira Core URL")
+	tlsCert := flag.String("tls-cert", "", "TLS certificate chain (default: generated local certificate)")
+	tlsKey := flag.String("tls-key", "", "TLS private key")
+	webDir := flag.String("web-dir", "", "Read built dashboard assets from this directory during development")
+	allowLAN := flag.Bool("allow-lan", false, "Allow private LAN clients with a specific private listen IP and supplied TLS certificates")
 	flag.Parse()
+	host, _, err := net.SplitHostPort(*addr)
+	listenIP := net.ParseIP(host)
+	if err != nil || listenIP == nil || !listenIP.IsLoopback() && (!*allowLAN || !listenIP.IsPrivate() || listenIP.IsUnspecified()) {
+		return errors.New("control plane requires loopback or an explicitly enabled private LAN address")
+	}
+	if *allowLAN && (*tlsCert == "" || *tlsKey == "") {
+		return errors.New("LAN access requires supplied TLS certificate and key")
+	}
+	token, err := loadAdminToken(*root)
+	if err != nil {
+		return err
+	}
+	if (*tlsCert == "") != (*tlsKey == "") {
+		return errors.New("provide both TLS certificate and key")
+	}
+	if *tlsCert == "" {
+		*tlsCert, *tlsKey, err = ensureLocalTLS(*root)
+		if err != nil {
+			return err
+		}
+	}
 
-	s := newServer(*root, *addr, strings.TrimRight(*coreURL, "/"))
-	ctx, cancel := context.WithCancel(context.Background())
+	s := factory(*root, *addr, strings.TrimRight(*coreURL, "/"))
+	s.auth = newAdminAuth(token)
+	s.webDir = *webDir
+	s.allowLAN = *allowLAN
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
+	var lastTelemetryError atomic.Int64
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(error) {
+		now := time.Now().Unix()
+		previous := lastTelemetryError.Load()
+		if now-previous >= 60 && lastTelemetryError.CompareAndSwap(previous, now) {
+			slog.Warn("Telemetry export failed. Check collector reachability and credentials")
+		}
+	}))
+	observations, err := startTelemetry(ctx, os.Getenv)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		deadline, done := context.WithTimeout(context.Background(), 10*time.Second)
+		defer done()
+		if err := observations.shutdown(deadline); err != nil {
+			slog.Warn("Telemetry shutdown incomplete")
+		}
+	}()
 	go s.healthLoop(ctx)
 
-	log.Printf("HomeCortex Control Plane listening on http://%s", *addr)
-	if err := http.ListenAndServe(*addr, s.routes()); err != nil {
-		log.Fatal(err)
+	slog.Info("HomeCortex Control Plane listening", "url", "https://"+*addr, "security_directory", securityDirectory(*root))
+	httpServer := &http.Server{Addr: *addr, Handler: observations.middleware(s.routes()), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+	go func() {
+		<-ctx.Done()
+		deadline, done := context.WithTimeout(context.Background(), 5*time.Second)
+		defer done()
+		if err := httpServer.Shutdown(deadline); err != nil {
+			slog.Warn("Control Plane shutdown exceeded its deadline")
+			if err := httpServer.Close(); err != nil {
+				slog.Warn("Control Plane connections could not close")
+			}
+		}
+	}()
+	err = httpServer.ListenAndServeTLS(*tlsCert, *tlsKey)
+	cancel()
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
 	}
+	return err
 }
 
 func newServer(root, addr, coreURL string) *server {
@@ -100,15 +187,15 @@ func newServer(root, addr, coreURL string) *server {
 			{
 				ID: "homecortex-core", Name: "Kira Core", HealthURL: coreURL + "/health",
 				Managed: manageCore, ManagerID: "io.homecortex.core",
-				LogFile: "logs/core.log", Description: "Pipeline vocal, Home Assistant et mémoire",
+				LogFile: "logs/core.log", Description: "Voice pipeline, Home Assistant and memory",
 			},
 			{
 				ID: "ollama", Name: "Ollama", HealthURL: "http://127.0.0.1:11434/api/tags",
-				Managed: false, Description: "Moteur d’inférence LLM local",
+				Managed: false, Description: "Local LLM inference engine",
 			},
 			{
 				ID: "home-assistant", Name: "Home Assistant",
-				Managed: false, Description: "Plateforme domotique observée",
+				Managed: false, Description: "Observed home automation platform",
 			},
 		},
 	}
@@ -117,6 +204,9 @@ func newServer(root, addr, coreURL string) *server {
 func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/system", s.handleSystem)
+	mux.HandleFunc("GET /api/v1/settings", s.handleSettings)
+	mux.HandleFunc("PATCH /api/v1/settings", s.handleSettings)
+	mux.HandleFunc("GET /api/v1/openapi", s.handleOpenAPI)
 	mux.HandleFunc("GET /api/v1/services", s.handleServices)
 	mux.HandleFunc("POST /api/v1/services/{id}/{action}", s.handleServiceAction)
 	mux.HandleFunc("GET /api/v1/events", s.handleEvents)
@@ -133,24 +223,33 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/backups", s.handleCreateBackup)
 	mux.HandleFunc("POST /api/v1/backups/{name}/restore", s.handleRestoreBackup)
 	mux.HandleFunc("POST /api/v1/chat", s.handleChat)
-	mux.HandleFunc("/", s.handleWeb)
-	return s.securityHeaders(s.localOnly(mux))
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "unknown API endpoint")
+	})
+	root := http.NewServeMux()
+	root.Handle("/api/", s.requireAdmin(mux))
+	root.HandleFunc("GET /auth/session", s.handleSession)
+	root.HandleFunc("POST /auth/session", s.handleSession)
+	root.HandleFunc("DELETE /auth/session", s.handleSession)
+	root.HandleFunc("/", s.handleWeb)
+	return s.securityHeaders(s.localOnly(s.secureTransport(root)))
 }
 
 func (s *server) handleSystem(w http.ResponseWriter, _ *http.Request) {
 	host, _ := os.Hostname()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"hostname": host,
-		"os":       runtime.GOOS,
-		"arch":     runtime.GOARCH,
-		"root":     s.root,
-		"version":  "1.2.1",
-		"time":     time.Now(),
+		"hostname":   host,
+		"os":         runtime.GOOS,
+		"arch":       runtime.GOARCH,
+		"root":       s.root,
+		"local_only": !s.allowLAN,
+		"version":    "1.2.1",
+		"time":       time.Now(),
 	})
 }
 
-func (s *server) handleServices(w http.ResponseWriter, _ *http.Request) {
-	statuses := s.refreshHealth(context.Background())
+func (s *server) handleServices(w http.ResponseWriter, r *http.Request) {
+	statuses := s.refreshHealth(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{"services": statuses})
 }
 
@@ -183,12 +282,20 @@ func manageService(ctx context.Context, service serviceDefinition, action string
 		uid := strconv.Itoa(os.Getuid())
 		domain := "gui/" + uid + "/" + service.ManagerID
 		switch action {
-		case "start":
-			command = exec.CommandContext(ctx, "launchctl", "kickstart", domain)
+		case "start", "restart":
+			// A stopped service is booted out of launchd, so it must be loaded again.
+			if !launchAgentLoaded(ctx, domain) {
+				return bootstrapLaunchAgent(ctx, uid, service.ManagerID)
+			}
+			if action == "start" {
+				command = exec.CommandContext(ctx, "launchctl", "kickstart", domain)
+			} else {
+				command = exec.CommandContext(ctx, "launchctl", "kickstart", "-k", domain)
+			}
 		case "stop":
-			command = exec.CommandContext(ctx, "launchctl", "kill", "SIGTERM", domain)
-		case "restart":
-			command = exec.CommandContext(ctx, "launchctl", "kickstart", "-k", domain)
+			// The agent has KeepAlive: a SIGTERM would be followed by an immediate
+			// respawn, so the job is unloaded instead.
+			command = exec.CommandContext(ctx, "launchctl", "bootout", domain)
 		}
 	case "linux":
 		command = exec.CommandContext(ctx, "systemctl", action, service.ID+".service")
@@ -215,9 +322,14 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for {
+		if s.auth != nil && !s.auth.authenticated(r) {
+			return
+		}
 		statuses := s.refreshHealth(r.Context())
 		payload, _ := json.Marshal(map[string]any{"services": statuses, "time": time.Now()})
-		fmt.Fprintf(w, "event: services\ndata: %s\n\n", payload)
+		if _, err := fmt.Fprintf(w, "event: services\ndata: %s\n\n", payload); err != nil {
+			return
+		}
 		flusher.Flush()
 		select {
 		case <-r.Context().Done():
@@ -237,7 +349,11 @@ func (s *server) handleLogs(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no file log is configured for this service")
 		return
 	}
-	path := filepath.Join(s.root, definition.LogFile)
+	logFile := definition.LogFile
+	if r.URL.Query().Get("stream") == "error" {
+		logFile = strings.TrimSuffix(logFile, ".log") + ".error.log"
+	}
+	path := filepath.Join(s.root, logFile)
 	if !pathWithinRoot(s.root, path) {
 		writeError(w, http.StatusBadRequest, "invalid log path")
 		return
@@ -251,10 +367,19 @@ func (s *server) handleLogs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 
+	// Start with the last tailLogBytes only: the first (possibly partial) line is dropped.
 	var offset int64
+	skipPartial := false
+	if info, err := os.Stat(path); err == nil && info.Size() > tailLogBytes {
+		offset = info.Size() - tailLogBytes
+		skipPartial = true
+	}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
+		if s.auth != nil && !s.auth.authenticated(r) {
+			return
+		}
 		file, err := os.Open(path)
 		if err == nil {
 			info, statErr := file.Stat()
@@ -264,9 +389,16 @@ func (s *server) handleLogs(w http.ResponseWriter, r *http.Request) {
 				}
 				_, _ = file.Seek(offset, io.SeekStart)
 				scanner := bufio.NewScanner(file)
+				scanner.Buffer(make([]byte, 0, 64*1024), 1<<20)
 				for scanner.Scan() {
+					if skipPartial {
+						skipPartial = false
+						continue
+					}
 					data, _ := json.Marshal(map[string]string{"line": maskSecrets(scanner.Text())})
-					fmt.Fprintf(w, "data: %s\n\n", data)
+					if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
+						return
+					}
 				}
 				offset, _ = file.Seek(0, io.SeekCurrent)
 			}
@@ -281,56 +413,43 @@ func (s *server) handleLogs(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *server) handleGetConfig(w http.ResponseWriter, _ *http.Request) {
-	path := filepath.Join(s.root, "config", "kira.yaml")
-	content, err := os.ReadFile(path)
-	if err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"content": string(content), "path": "config/kira.yaml"})
+func (s *server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
+	r.SetPathValue("id", "config")
+	s.handleGetEditableFile(w, r)
 }
 
 func (s *server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
-	var request struct {
-		Content string `json:"content"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&request); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request")
-		return
-	}
-	if strings.TrimSpace(request.Content) == "" {
-		writeError(w, http.StatusBadRequest, "configuration cannot be empty")
-		return
-	}
-	if err := s.validateYAML(r.Context(), request.Content); err != nil {
-		writeError(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	path := filepath.Join(s.root, "config", "kira.yaml")
-	if err := atomicWriteWithBackup(path, []byte(request.Content), 0o640); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": true})
+	r.SetPathValue("id", "config")
+	s.handlePutEditableFile(w, r)
 }
 
-func (s *server) validateYAML(ctx context.Context, content string) error {
-	python := filepath.Join(s.root, ".venv", "bin", "python")
-	if _, err := os.Stat(python); err != nil {
-		python = "python3"
+func (s *server) validateYAML(_ context.Context, content string) error {
+	doc, err := parseConfig([]byte(content))
+	if err != nil {
+		return err
 	}
-	command := exec.CommandContext(ctx, python, "-c", "import sys,yaml; yaml.safe_load(sys.stdin.read())")
-	command.Stdin = strings.NewReader(content)
-	if output, err := command.CombinedOutput(); err != nil {
-		return fmt.Errorf("invalid YAML: %s", strings.TrimSpace(string(output)))
+	for _, field := range settingFields {
+		node, err := configNode(doc, field.Key, false)
+		if err != nil {
+			return err
+		}
+		if node == nil {
+			continue
+		}
+		var value any
+		if err := node.Decode(&value); err != nil {
+			return fmt.Errorf("cannot read %s", field.Key)
+		}
+		if message := validateSetting(field, value); message != "" {
+			return fmt.Errorf("%s %s", field.Key, message)
+		}
 	}
 	return nil
 }
 
 func atomicWriteWithBackup(path string, content []byte, mode fs.FileMode) error {
 	if existing, err := os.ReadFile(path); err == nil {
-		backup := fmt.Sprintf("%s.backup-%s", path, time.Now().Format("20060102-150405"))
+		backup := fmt.Sprintf("%s.backup-%s", path, time.Now().Format("20060102-150405.000000000"))
 		if err := os.WriteFile(backup, existing, mode); err != nil {
 			return err
 		}
@@ -340,7 +459,7 @@ func atomicWriteWithBackup(path string, content []byte, mode fs.FileMode) error 
 		return err
 	}
 	tempPath := temp.Name()
-	defer os.Remove(tempPath)
+	defer removeTemporary(tempPath)
 	if err := temp.Chmod(mode); err != nil {
 		_ = temp.Close()
 		return err
@@ -365,13 +484,21 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request")
 		return
 	}
+	var input struct {
+		Text string `json:"text"`
+		Room string `json:"room"`
+	}
+	if err := json.Unmarshal(body, &input); err != nil || strings.TrimSpace(input.Text) == "" || len(input.Text) > 65536 || len(input.Room) > 128 {
+		writeError(w, http.StatusBadRequest, "provide a nonempty text of at most 65536 bytes and a room of at most 128 bytes")
+		return
+	}
 	request, err := http.NewRequestWithContext(r.Context(), http.MethodPost, s.coreURL+"/chat", bytes.NewReader(body))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	request.Header.Set("Content-Type", "application/json")
-	if token := readEnvValue(filepath.Join(s.root, ".env"), "KIRA_API_TOKEN"); token != "" {
+	if token := s.coreToken(); token != "" {
 		request.Header.Set("X-Token", token)
 	}
 	response, err := s.chatClient.Do(request)
@@ -379,20 +506,24 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	defer response.Body.Close()
+	defer closeResource(response.Body)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(response.StatusCode)
 	_, _ = io.Copy(w, response.Body)
 }
 
 func (s *server) handleWeb(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
 	path := strings.TrimPrefix(filepath.Clean(r.URL.Path), "/")
 	if path == "." || path == "" {
 		path = "index.html"
 	}
-	content, err := webFiles.ReadFile("web/dist/" + path)
+	content, err := s.readDashboardAsset(path)
 	if err != nil {
-		content, err = webFiles.ReadFile("web/dist/index.html")
+		content, err = s.readDashboardAsset("index.html")
 		if err != nil {
 			http.NotFound(w, r)
 			return
@@ -405,11 +536,19 @@ func (s *server) handleWeb(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(content)
 }
 
+func (s *server) readDashboardAsset(path string) ([]byte, error) {
+	if s.webDir != "" {
+		return fs.ReadFile(os.DirFS(s.webDir), path)
+	}
+	return webFiles.ReadFile("web/dist/" + path)
+}
+
 func (s *server) healthLoop(ctx context.Context) {
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	for {
 		s.refreshHealth(ctx)
+		rotateLogs(s.root)
 		select {
 		case <-ctx.Done():
 			return
@@ -419,8 +558,15 @@ func (s *server) healthLoop(ctx context.Context) {
 }
 
 func (s *server) refreshHealth(ctx context.Context) []serviceStatus {
-	statuses := make([]serviceStatus, 0, len(s.services))
-	for _, definition := range s.services {
+	definitions := append([]serviceDefinition(nil), s.services...)
+	if backend, _, err := configuredLLM(filepath.Join(s.root, "config/kira.yaml")); err == nil && backend == "geniex" {
+		definitions = append(definitions, serviceDefinition{
+			ID: "geniex", Name: "GenieX · NPU", HealthURL: "http://127.0.0.1:18181/v1/models",
+			Managed: false, Description: "Local NPU inference server. Model listing is not an inference test",
+		})
+	}
+	statuses := make([]serviceStatus, 0, len(definitions))
+	for _, definition := range definitions {
 		status := s.checkService(ctx, definition)
 		s.mu.Lock()
 		s.cache[definition.ID] = status
@@ -448,6 +594,11 @@ func (s *server) checkService(ctx context.Context, definition serviceDefinition)
 		return status
 	}
 	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, nil)
+	if definition.ID == "homecortex-core" {
+		if token := s.coreToken(); token != "" {
+			request.Header.Set("X-Token", token)
+		}
+	}
 	if definition.ID == "home-assistant" {
 		if token := readEnvValue(filepath.Join(s.root, ".env"), "HA_TOKEN"); token != "" {
 			request.Header.Set("Authorization", "Bearer "+token)
@@ -461,7 +612,7 @@ func (s *server) checkService(ctx context.Context, definition serviceDefinition)
 		status.Error = err.Error()
 		return status
 	}
-	defer response.Body.Close()
+	defer closeResource(response.Body)
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		status.State = "degraded"
 		status.Error = response.Status
@@ -491,7 +642,7 @@ func readEnvValue(path, key string) string {
 	if err != nil {
 		return ""
 	}
-	defer file.Close()
+	defer closeResource(file)
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -500,6 +651,13 @@ func readEnvValue(path, key string) string {
 		}
 	}
 	return ""
+}
+
+func (s *server) coreToken() string {
+	if token := os.Getenv("KIRA_API_TOKEN"); token != "" {
+		return token
+	}
+	return readEnvValue(filepath.Join(s.root, ".env"), "KIRA_API_TOKEN")
 }
 
 func maskSecrets(line string) string {
@@ -523,12 +681,10 @@ func pathWithinRoot(root, candidate string) bool {
 func (s *server) localOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err == nil {
-			ip := net.ParseIP(host)
-			if ip != nil && !ip.IsLoopback() {
-				writeError(w, http.StatusForbidden, "Control Plane is local-only")
-				return
-			}
+		ip := net.ParseIP(host)
+		if err != nil || ip == nil || !ip.IsLoopback() && (!s.allowLAN || !ip.IsPrivate()) {
+			writeError(w, http.StatusForbidden, "client network is not allowed")
+			return
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -539,6 +695,7 @@ func (s *server) securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'")
 		next.ServeHTTP(w, r)
 	})

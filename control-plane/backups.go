@@ -1,3 +1,9 @@
+// Module name: HomeCortex Control Plane
+// Author: Emmanuel COLUSSI
+// Description: Provides backups behavior.
+// Version: Git revision
+// Copyright (c) 2026 Emmanuel COLUSSI
+// SPDX-License-Identifier: MIT
 package main
 
 import (
@@ -114,7 +120,7 @@ func sqliteSnapshot(ctx context.Context, source string) ([]byte, error) {
 	}
 	tempPath := temp.Name()
 	_ = temp.Close()
-	defer os.Remove(tempPath)
+	defer removeTemporary(tempPath)
 	command := exec.CommandContext(ctx, "sqlite3", source, ".backup "+tempPath)
 	if output, err := command.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("sqlite backup %s: %s", filepath.Base(source), strings.TrimSpace(string(output)))
@@ -139,7 +145,7 @@ func (s *server) createBackup(ctx context.Context, includeTTS bool, reason strin
 		return backupInfo{}, err
 	}
 	tempPath := temp.Name()
-	defer os.Remove(tempPath)
+	defer removeTemporary(tempPath)
 	writer := zip.NewWriter(temp)
 	manifest := backupManifest{
 		Format: 1, CreatedAt: now, HomeCortex: "1.2.1",
@@ -163,7 +169,7 @@ func (s *server) createBackup(ctx context.Context, includeTTS bool, reason strin
 		}
 		header := &zip.FileHeader{Name: filepath.ToSlash(relative), Method: zip.Deflate}
 		header.SetMode(0o600)
-		header.SetModTime(now)
+		header.Modified = now
 		item, err := writer.CreateHeader(header)
 		if err != nil {
 			return backupInfo{}, err
@@ -208,7 +214,7 @@ func readBackupInfo(path string) (backupInfo, error) {
 	if err != nil {
 		return backupInfo{}, err
 	}
-	defer reader.Close()
+	defer closeResource(reader)
 	result := backupInfo{Name: filepath.Base(path), Size: info.Size(), CreatedAt: info.ModTime()}
 	for _, file := range reader.File {
 		if file.Name != "manifest.json" {
@@ -265,7 +271,7 @@ func atomicRestoreWrite(path string, content []byte) error {
 		return err
 	}
 	tempPath := temp.Name()
-	defer os.Remove(tempPath)
+	defer removeTemporary(tempPath)
 	if err := temp.Chmod(0o600); err != nil {
 		_ = temp.Close()
 		return err
@@ -299,7 +305,7 @@ func (s *server) restoreBackup(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	defer reader.Close()
+	defer closeResource(reader)
 	for _, file := range reader.File {
 		if file.Name == "manifest.json" {
 			continue
@@ -349,6 +355,8 @@ func (s *server) handleListBackups(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *server) handleCreateBackup(w http.ResponseWriter, r *http.Request) {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
 	var request struct {
 		IncludeTTS bool `json:"include_tts_cache"`
 	}
@@ -367,6 +375,8 @@ func (s *server) handleCreateBackup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
 	if err := s.restoreBackup(r.Context(), r.PathValue("name")); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
