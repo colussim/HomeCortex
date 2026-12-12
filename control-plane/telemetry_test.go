@@ -123,7 +123,7 @@ func TestTelemetryPreservesStreamingAndRedactsPrivateData(t *testing.T) {
 			t.Fatal("private span name")
 		}
 		for _, attr := range span.Attributes {
-			if strings.Contains(attr.Value.Emit(), "private") {
+			if strings.Contains(attr.Value.String(), "private") {
 				t.Fatal("private attribute")
 			}
 		}
@@ -138,7 +138,7 @@ func TestTelemetryPreservesStreamingAndRedactsPrivateData(t *testing.T) {
 	}
 	for _, point := range points {
 		for _, attr := range point.Attributes.ToSlice() {
-			if attr.Key == attribute.Key("url.full") || strings.Contains(attr.Value.Emit(), "private") {
+			if attr.Key == attribute.Key("url.full") || strings.Contains(attr.Value.String(), "private") {
 				t.Fatal("private metric")
 			}
 		}

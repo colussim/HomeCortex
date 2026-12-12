@@ -593,19 +593,29 @@ func (s *server) checkService(ctx context.Context, definition serviceDefinition)
 	if healthURL == "" {
 		return status
 	}
-	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, nil)
+	if err != nil {
+		status.State, status.Error = "offline", "invalid service health URL"
+		return status
+	}
+	client := s.httpClient
 	if definition.ID == "homecortex-core" {
 		if token := s.coreToken(); token != "" {
 			request.Header.Set("X-Token", token)
 		}
 	}
 	if definition.ID == "home-assistant" {
+		client, err = s.homeAssistantClient(request.URL)
+		if err != nil {
+			status.State, status.Error = "offline", err.Error()
+			return status
+		}
 		if token := readEnvValue(filepath.Join(s.root, ".env"), "HA_TOKEN"); token != "" {
 			request.Header.Set("Authorization", "Bearer "+token)
 		}
 	}
 	start := time.Now()
-	response, err := s.httpClient.Do(request)
+	response, err := client.Do(request)
 	status.LatencyMS = time.Since(start).Milliseconds()
 	if err != nil {
 		status.State = "offline"

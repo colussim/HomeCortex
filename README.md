@@ -97,6 +97,13 @@ The supplied templates contain anonymous owner and family placeholders that the
 model can repeat literally. Keep personal details outside the published source.
 Prompt and inference configuration changes take effect after a core restart.
 
+The Home Assistant health observer uses `ha.ca_bundle` from the runtime
+`config/kira.yaml`, matching the Python client trust configuration. Relative CA
+paths resolve from the runtime root. An empty or omitted value uses system trust.
+An unreadable or invalid configured CA fails the observation. HTTPS, certificate
+and hostname verification remain mandatory. The observer rejects redirects and
+keeps this private authority scoped to Home Assistant requests.
+
 Optional Go telemetry exports HTTP durations, status codes and sanitized route
 traces to OpenObserve through verified OTLP HTTPS. It is disabled by default.
 Set `HOME_CORTEX_TELEMETRY_ENABLED=true`,
