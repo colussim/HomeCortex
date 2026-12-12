@@ -88,6 +88,22 @@ def load_server():
 
 
 class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_model_runtime_status_requires_the_admin_identity(self):
+        self.server.llm.runtime_profile.return_value = {
+            'backend': 'ollama', 'model': 'synthetic-model', 'context_size': 32768,
+        }
+        for token in ('', 'synthetic_one', 'invalid'):
+            response = await self.client.get('/admin/model/status', headers={'X-Token': token})
+            self.assertEqual(response.status_code, 403)
+        response = await self.client.get('/admin/model/status', headers={'X-Token': 'synthetic_admin'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['model'], 'synthetic-model')
+        self.assertEqual(response.json()['context_size'], 32768)
+        self.assertGreater(response.json()['pid'], 1)
+        self.server.llm.chat.assert_not_called()
+        with patch.object(self.server, 'API_TOKEN', ''):
+            self.assertEqual((await self.client.get('/admin/model/status')).status_code, 403)
+
     async def test_informal_charging_specs_use_search_and_preserve_model_variant(self):
         question = 'Peux tu me donner les caractérisées de charge batteriee de la Mini Cooper Aceman SE'
         result = {'status': 'found', 'answer': 'Synthetic sourced specifications', 'sources': [], 'message': ''}

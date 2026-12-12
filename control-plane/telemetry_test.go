@@ -91,7 +91,7 @@ func TestTelemetryPreservesStreamingAndRedactsPrivateData(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 	observations := newTelemetry(tp, mp)
-	paths := []string{"/api/v1/files/private", "/api/v1/backups/private/restore", "/api/v1/services/private/restart", "/api/v1/ollama/model/load", "/api/v1/chat", "/unknown/private"}
+	paths := []string{"/api/v1/files/private", "/api/v1/backups/private/restore", "/api/v1/services/private/restart", "/api/v1/ollama/model/load", "/api/v1/ollama/models/private", "/api/v1/ollama/models", "/api/v1/chat", "/unknown/private"}
 	for _, path := range paths {
 		handler := observations.middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if _, ok := w.(http.Flusher); !ok {

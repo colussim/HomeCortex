@@ -78,6 +78,7 @@ type server struct {
 	auth       *adminAuth
 	webDir     string
 	allowLAN   bool
+	models     *modelOperations
 }
 
 func main() {
@@ -127,6 +128,7 @@ func runControlPlane(parent context.Context, factory func(string, string, string
 	}
 
 	s := factory(*root, *addr, strings.TrimRight(*coreURL, "/"))
+	defer s.models.close()
 	s.auth = newAdminAuth(token)
 	s.webDir = *webDir
 	s.allowLAN = *allowLAN
@@ -176,12 +178,14 @@ func runControlPlane(parent context.Context, factory func(string, string, string
 
 func newServer(root, addr, coreURL string) *server {
 	manageCore := os.Getenv("HOME_CORTEX_DISABLE_SERVICE_MANAGEMENT") != "1"
-	return &server{
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	s := &server{
 		root:       root,
 		addr:       addr,
 		coreURL:    coreURL,
 		httpClient: &http.Client{Timeout: 4 * time.Second},
-		chatClient: &http.Client{Timeout: 2 * time.Minute},
+		chatClient: &http.Client{Timeout: 2 * time.Minute, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		cache:      make(map[string]serviceStatus),
 		services: []serviceDefinition{
 			{
@@ -199,6 +203,8 @@ func newServer(root, addr, coreURL string) *server {
 			},
 		},
 	}
+	s.models = newModelOperations(s)
+	return s
 }
 
 func (s *server) routes() http.Handler {
@@ -217,6 +223,9 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("PUT /api/v1/files/{id}", s.handlePutEditableFile)
 	mux.HandleFunc("GET /api/v1/ollama/model", s.handleOllamaModel)
 	mux.HandleFunc("POST /api/v1/ollama/model/{action}", s.handleOllamaModelAction)
+	mux.HandleFunc("GET /api/v1/ollama/models", s.handleModelLibrary)
+	mux.HandleFunc("POST /api/v1/ollama/models/{action}", s.handleModelOperation)
+	mux.HandleFunc("POST /api/v1/ollama/models/cancel", s.handleCancelModelDownload)
 	mux.HandleFunc("GET /api/v1/diagnostics", s.handleDiagnostics)
 	mux.HandleFunc("GET /api/v1/resources", s.handleResources)
 	mux.HandleFunc("GET /api/v1/backups", s.handleListBackups)

@@ -11,6 +11,7 @@ import { SignOut } from '../components/SessionGate';
 import { Feedback, Loading } from '../components/Feedback';
 import { Overview } from '../features/Overview';
 import { Services } from '../features/Services';
+import { Models } from '../features/Models';
 import { Resources } from '../features/Resources';
 import { Chat } from '../features/Chat';
 import { Logs } from '../features/Logs';
@@ -23,6 +24,7 @@ const navigation: { page: Page; icon: IconName; group: 'daily' | 'operations' }[
   { page: 'overview', icon: 'overview', group: 'daily' },
   { page: 'chat', icon: 'chat', group: 'daily' },
   { page: 'services', icon: 'services', group: 'operations' },
+  { page: 'models', icon: 'models', group: 'operations' },
   { page: 'resources', icon: 'resources', group: 'operations' },
   { page: 'logs', icon: 'logs', group: 'operations' },
   { page: 'config', icon: 'settings', group: 'operations' },
@@ -40,6 +42,7 @@ export function App() {
     overview: t.overviewIntro,
     chat: t.chatIntro,
     services: t.servicesIntro,
+    models: t.modelsIntro,
     resources: t.monitoringIntro,
     logs: t.logsIntro,
     config: t.configIntro,
@@ -139,6 +142,9 @@ export function App() {
           </section>
           <section hidden={page !== 'services'} aria-label={t.tabs.services}>
             <Services state={state} />
+          </section>
+          <section hidden={page !== 'models'} aria-label={t.tabs.models}>
+            <Models active={page === 'models'} />
           </section>
           <section hidden={page !== 'resources'} aria-label={t.tabs.resources}>
             <Resources active={page === 'resources'} />

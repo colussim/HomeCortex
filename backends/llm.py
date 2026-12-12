@@ -145,6 +145,10 @@ def backend_name() -> str:
     return LLM_BACKEND
 
 
+def runtime_profile() -> dict[str, str | int]:
+    return {"backend": LLM_BACKEND, "model": LLM_MODEL, "context_size": LLM_CTX}
+
+
 def warmup(messages: list[dict] | None = None, tools: list[dict] | None = None) -> bool:
     """Preload Ollama with the same model, context and residency as chat calls."""
     if LLM_BACKEND != "ollama":

@@ -53,6 +53,13 @@ def load_backend(config=None):
 
 
 class ResidencyTests(unittest.TestCase):
+    def test_runtime_profile_reports_loaded_configuration_without_inference(self):
+        module, sdk = load_backend()
+        self.assertEqual(module.runtime_profile(), {
+            "backend": "ollama", "model": "configured-model", "context_size": 4096,
+        })
+        sdk.chat.assert_not_called()
+
     def test_preload_matches_chat_model_context_and_residency(self):
         with patch.dict(os.environ, {"LLM_MODEL": "obsolete-environment-model"}):
             module, sdk = load_backend()

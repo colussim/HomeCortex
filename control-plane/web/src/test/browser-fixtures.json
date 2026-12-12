@@ -65,5 +65,51 @@
       "includes_tts_cache": false,
       "includes_secrets": true
     }
-  ]
+  ],
+  "models": {
+    "models": [
+      {
+        "name": "qwen3.5:35b-a3b",
+        "digest": "fixture-0",
+        "size": 21909194238,
+        "loaded": true,
+        "active": true,
+        "configured": true,
+        "context_length": 32768,
+        "memory_bytes": 21909194238,
+        "details": {
+          "format": "safetensors",
+          "parameter_size": "35B",
+          "quantization_level": "NVFP4"
+        }
+      },
+      {
+        "name": "qwen3.5:9b-mtp-nvfp4",
+        "digest": "fixture-1",
+        "size": 7639229431,
+        "loaded": false,
+        "active": false,
+        "configured": false,
+        "context_length": 0,
+        "memory_bytes": 0,
+        "details": {
+          "format": "safetensors",
+          "parameter_size": "9B",
+          "quantization_level": "NVFP4"
+        }
+      }
+    ],
+    "configured_model": "qwen3.5:35b-a3b",
+    "context_size": 32768,
+    "backend": "ollama",
+    "active": {
+      "backend": "ollama",
+      "model": "qwen3.5:35b-a3b",
+      "context_size": 32768,
+      "pid": 100
+    },
+    "activation_supported": true,
+    "operation": null,
+    "busy": false
+  }
 }

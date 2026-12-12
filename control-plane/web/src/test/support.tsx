@@ -6,7 +6,7 @@ import { render } from '@testing-library/react';
 import { vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { InterfaceProvider } from '../app/InterfaceContext';
-import type { Backup, ResourceSample, Service } from '../api/types';
+import type { Backup, ModelLibrary, ResourceSample, Service } from '../api/types';
 
 export class MockEventSource extends EventTarget {
   static instances: MockEventSource[] = [];
@@ -75,6 +75,7 @@ export const backup: Backup = {
 };
 
 export function fixtureResponse(path: string): unknown {
+  if (path === '/api/v1/ollama/models') return modelLibrary;
   if (path === '/api/v1/services') return { services };
   if (path === '/api/v1/system')
     return { hostname: 'Test host', os: 'darwin', arch: 'arm64', version: '1.2.1' };
@@ -95,6 +96,38 @@ export function fixtureResponse(path: string): unknown {
   if (path === '/api/v1/chat') return { reply: 'Original assistant answer' };
   return { status: 'accepted' };
 }
+
+export const modelLibrary: ModelLibrary = {
+  models: [
+    {
+      name: 'active:latest',
+      digest: 'active-digest',
+      size: 8192,
+      loaded: true,
+      active: true,
+      configured: true,
+      context_length: 32768,
+      memory_bytes: 16384,
+      details: { format: 'safetensors', parameter_size: '', quantization_level: 'nvfp4' },
+    },
+    {
+      name: 'other:latest',
+      digest: 'other-digest',
+      size: 4096,
+      loaded: false,
+      active: false,
+      configured: false,
+      details: { format: 'gguf', parameter_size: '9B', quantization_level: '' },
+    },
+  ],
+  configured_model: 'active:latest',
+  context_size: 32768,
+  backend: 'ollama',
+  active: { backend: 'ollama', model: 'active:latest', context_size: 32768, pid: 100 },
+  activation_supported: true,
+  busy: false,
+  operation: null,
+};
 
 export function response(body: unknown, status = 200): Response {
   return {

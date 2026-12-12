@@ -1817,6 +1817,14 @@ async def delete_speaker(name: str, request: Request):
     return {"status": "ok", "deleted": name}
 
 
+@app.get("/admin/model/status")
+async def model_runtime_status(request: Request):
+    token = request.headers.get("X-Token", "")
+    if not API_TOKEN or not secrets.compare_digest(token.encode("utf-8"), API_TOKEN.encode("utf-8")):
+        raise HTTPException(status_code=403, detail="Admin token required")
+    return {**llm.runtime_profile(), "pid": os.getpid()}
+
+
 @app.get("/health")
 async def health():
     return {

@@ -29,6 +29,47 @@ export type OllamaModel = {
   vram_bytes?: number;
   context_length?: number;
 };
+export type ModelJob = {
+  id: string;
+  kind: 'pull' | 'activate' | 'delete';
+  model: string;
+  state: 'running' | 'succeeded' | 'failed' | 'cancelled';
+  phase:
+    | 'queued'
+    | 'downloading'
+    | 'loading'
+    | 'restarting'
+    | 'verifying'
+    | 'rolling_back'
+    | 'deleting'
+    | 'cancelling'
+    | 'complete';
+  completed_bytes: number;
+  total_bytes: number;
+  error_code?: string;
+  rollback?: 'succeeded' | 'failed';
+};
+export type LibraryModel = {
+  name: string;
+  digest: string;
+  size: number;
+  loaded: boolean;
+  active: boolean;
+  configured: boolean;
+  context_length?: number;
+  memory_bytes?: number;
+  details: { format: string; parameter_size: string; quantization_level: string };
+};
+export type ModelLibrary = {
+  models: LibraryModel[];
+  configured_model: string;
+  context_size: number;
+  backend: string;
+  active: { model: string; context_size: number; backend: string; pid: number } | null;
+  activation_supported: boolean;
+  busy: boolean;
+  operation: ModelJob | null;
+};
 export type ResourceSample = {
   time: string;
   cpu_percent: number;
@@ -52,6 +93,7 @@ export type Page =
   | 'overview'
   | 'chat'
   | 'services'
+  | 'models'
   | 'resources'
   | 'logs'
   | 'config'

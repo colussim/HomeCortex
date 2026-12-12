@@ -221,11 +221,17 @@ func (s *server) handleOllamaModel(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) setOllamaModelState(ctx context.Context, model string, load bool) error {
 	keepAlive := any(0)
+	options := map[string]any{}
 	if load {
 		keepAlive = -1
+		config, err := s.modelConfiguration()
+		if err != nil {
+			return err
+		}
+		options["num_ctx"] = config.Context
 	}
 	response, err := s.ollamaRequest(ctx, http.MethodPost, "/api/generate", map[string]any{
-		"model": model, "prompt": "", "stream": false, "keep_alive": keepAlive,
+		"model": model, "prompt": "", "stream": false, "keep_alive": keepAlive, "options": options,
 	})
 	if err != nil {
 		return err
@@ -263,6 +269,11 @@ func (s *server) waitOllamaModelState(ctx context.Context, expected bool) map[st
 }
 
 func (s *server) handleOllamaModelAction(w http.ResponseWriter, r *http.Request) {
+	if !s.models.beginLegacy() {
+		writeError(w, http.StatusConflict, "model_operation_busy")
+		return
+	}
+	defer s.models.endLegacy()
 	action := r.PathValue("action")
 	if action != "load" && action != "unload" && action != "restart" {
 		writeError(w, http.StatusBadRequest, "unsupported model action")

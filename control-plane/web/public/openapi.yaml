@@ -2226,6 +2226,173 @@ paths:
         '204':
           description: Session revoked
       security: []
+  /api/v1/ollama/models:
+    get:
+      summary: Read installed models and actual runtime
+      operationId: getModelLibrary
+      description: Returns installed local models, loaded contexts and the actual authenticated
+        core profile. Active is null when the core cannot be verified. The operation
+        is the latest in memory job. This is separate from the configured model.
+      responses:
+        '200':
+          description: Verified catalog
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelLibrary'
+          headers:
+            ETag:
+              description: Configuration revision required for activation and deletion
+              schema:
+                type: string
+        '401':
+          description: Administrator authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: Ollama unavailable or invalid response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Configuration unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/ollama/models/{action}:
+    post:
+      summary: Download, activate or delete a local model
+      operationId: startModelOperation
+      description: Starts one asynchronous operation. Poll the catalog operation until
+        terminal state. Downloads accept official registry names and cannot overwrite
+        an installed tag. Activation requires an explicitly enabled owned macOS core
+        restart and preserves the configured context. Activation failures attempt guarded
+        restoration. Deletion rejects configured, active and loaded models. HTTPS administrator
+        access and existing origin restrictions apply.
+      parameters:
+      - name: action
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - pull
+          - activate
+          - delete
+      - name: If-Match
+        in: header
+        required: false
+        description: Mandatory for activate and delete. Use the catalog ETag. Rechecked
+          when configuration is mutated.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - model
+              properties:
+                model:
+                  type: string
+                  maxLength: 160
+            example:
+              model: qwen3.5:35b-a3b
+      responses:
+        '202':
+          description: Accepted. This does not establish completion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelJob'
+        '400':
+          description: Invalid model name or body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Administrator authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Operation busy or activation unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '412':
+          description: Configuration revision changed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '428':
+          description: Configuration revision required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Configuration unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/ollama/models/cancel:
+    post:
+      summary: Cancel the running download
+      operationId: cancelModelDownload
+      description: Only the current download can be cancelled. Partial Ollama download
+        blobs may remain for a later retry. Activation and deletion cannot be cancelled
+        through this endpoint.
+      responses:
+        '202':
+          description: Cancellation requested. Poll the catalog for terminal status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelJob'
+        '401':
+          description: Administrator authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden client, host or origin
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: No running download
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -2493,3 +2660,148 @@ components:
           type: string
           enum: [unobserved]
           description: No inference tracing is performed; never inferred from firmware state.
+    ModelJob:
+      type: object
+      required:
+      - id
+      - kind
+      - model
+      - state
+      - phase
+      - completed_bytes
+      - total_bytes
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum:
+          - pull
+          - activate
+          - delete
+        model:
+          type: string
+        state:
+          type: string
+          enum:
+          - running
+          - succeeded
+          - failed
+          - cancelled
+        phase:
+          type: string
+          enum:
+          - queued
+          - downloading
+          - loading
+          - restarting
+          - verifying
+          - rolling_back
+          - deleting
+          - cancelling
+          - complete
+        completed_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        total_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        error_code:
+          type: string
+          description: Stable technical code translated by the interface
+        rollback:
+          type: string
+          enum:
+          - succeeded
+          - failed
+    ModelRuntime:
+      type: object
+      required:
+      - backend
+      - model
+      - context_size
+      - pid
+      properties:
+        backend:
+          type: string
+        model:
+          type: string
+        context_size:
+          type: integer
+        pid:
+          type: integer
+          minimum: 2
+    LibraryModel:
+      type: object
+      required:
+      - name
+      - digest
+      - size
+      - loaded
+      - active
+      - configured
+      - details
+      properties:
+        name:
+          type: string
+        digest:
+          type: string
+        size:
+          type: integer
+          format: int64
+        loaded:
+          type: boolean
+        active:
+          type: boolean
+        configured:
+          type: boolean
+        context_length:
+          type: integer
+        memory_bytes:
+          type: integer
+          format: int64
+        details:
+          type: object
+          properties:
+            format:
+              type: string
+            parameter_size:
+              type: string
+            quantization_level:
+              type: string
+    ModelLibrary:
+      type: object
+      required:
+      - models
+      - configured_model
+      - context_size
+      - backend
+      - active
+      - activation_supported
+      - operation
+      - busy
+      properties:
+        models:
+          type: array
+          items:
+            $ref: '#/components/schemas/LibraryModel'
+        configured_model:
+          type: string
+        context_size:
+          type: integer
+        backend:
+          type: string
+        active:
+          allOf:
+          - $ref: '#/components/schemas/ModelRuntime'
+          nullable: true
+        activation_supported:
+          type: boolean
+        operation:
+          allOf:
+          - $ref: '#/components/schemas/ModelJob'
+          nullable: true
+        busy:
+          type: boolean

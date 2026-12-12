@@ -3,6 +3,10 @@
 // SPDX-License-Identifier: MIT
 
 const paths = {
+  models: 'M3 5h18v5H3z M3 14h18v5H3z M7 7.5h.01 M7 16.5h.01 M12 7.5h5 M12 16.5h5',
+  check: 'm5 12 4 4L19 6',
+  trash: 'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7',
+  download: 'M12 3v12 m-5-5 5 5 5-5 M4 17v4h16v-4',
   key: 'M14 14a6 6 0 1 0-4-4l-7 7v4h4v-3h3v-3l4-1 M17 7h.01',
   signOut: 'M9 3H4v18h5 M13 8l5 4-5 4 M8 12h13',
   overview: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',

@@ -811,6 +811,56 @@ dt {
     min-height: 320px;
   }
 }
+.models-page {
+  display: grid;
+  gap: var(--oa-space-4);
+}
+.model-download-form,
+.model-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--oa-space-4);
+}
+.model-download-field {
+  display: grid;
+  gap: var(--oa-space-2);
+  flex: 1 1 280px;
+  min-width: 0;
+}
+.model-download-field input {
+  width: 100%;
+}
+.model-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.model-row {
+  padding-block: var(--oa-space-4);
+  border-bottom: 1px solid var(--oa-border);
+}
+.model-row:last-child {
+  border-bottom: 0;
+}
+.model-description {
+  flex: 1 1 280px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.models-page .target-name {
+  overflow-wrap: anywhere;
+}
+.model-operation-state {
+  display: flex;
+  align-items: center;
+  gap: var(--oa-space-2);
+}
+.model-progress {
+  width: 100%;
+  accent-color: var(--oa-mint);
+}
 @media (prefers-reduced-motion: reduce) {
   .button {
     transition: none;

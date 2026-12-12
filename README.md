@@ -83,6 +83,31 @@ The dashboard follows the shared Obsidian Aurora design system, supports five
 appearance templates and switches between French and English. Configuration
 writes use revisions to prevent overwriting another administrator's changes.
 
+The **Models** page lists installed Ollama models, disk size, loaded memory and
+context. It can download official local model tags, activate an installed model,
+and delete an unused model after confirmation. The configured model and the
+actual core model are shown separately. Configured, active and loaded models
+cannot be deleted. Activation preserves the private prompts and configured
+context, verifies the restarted core and Ollama, and attempts guarded rollback
+on failure. A model change interrupts core requests during restart.
+
+Activation is disabled by default. On a qualified macOS installation, set
+`HOME_CORTEX_MODEL_ACTIVATION_ENABLED=true` in the private Control Plane launcher.
+Only the existing `io.homecortex.core` process owned by the current user, with the
+expected application directory and virtual environment, may receive the restart
+signal. This option does not enable general service management. The Python core
+must provide the authenticated `/admin/model/status` endpoint from the same
+source revision. Other platforms retain catalog, download and deletion controls.
+
+One model operation can run at a time. Downloads display current layer byte
+progress and support cancellation. Operations are held in memory, with a
+45 minute download limit and a 3 minute activation or deletion limit. Rollback
+has a separate 3 minute limit. A hard process termination loses operation state
+and does not automatically resume or restore it. Inspect actual runtime and
+configuration after an interrupted activation. Cancelled downloads can leave
+partial Ollama blobs. Existing installed tags are never overwritten by download.
+Models requiring a cloud service or custom registry are rejected.
+
 Text chat can select a faster Ollama inference profile through
 `llm.chat_ollama_think` in the private runtime `config/kira.yaml`. The development
 configuration sets it to `false` while keeping `llm.ollama_think: true` for voice.
