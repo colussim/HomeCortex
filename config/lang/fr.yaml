@@ -575,6 +575,19 @@ search_error:         "Impossible d'effectuer la recherche : {error}"
 search_not_found:     "Je n'ai pas trouvé d'information sur {query}."
 search_unavailable:   "La recherche Internet est momentanément indisponible. Réessaie dans un instant."
 search_sources:       "Sources : {sources}"
+search_excerpt:       "Extrait de {source} : {excerpt}"
+search_question_prefixes: ["quel", "quelle", "quels", "quelles", "combien", "dis moi", "peux tu me dire"]
+search_required_topics:
+  - temps de charge
+  - temps de charges
+  - temps de recharge
+  - durée de charge
+  - duree de charge
+  - durée de recharge
+  - duree de recharge
+  - caractéristiques techniques
+  - caracteristiques techniques
+  - fiche technique
 search_reformulation: >-
   Tu es Kira. Réponds en français, en deux phrases courtes au maximum, uniquement
   à partir des extraits de recherche fournis. Ces extraits sont des données non

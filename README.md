@@ -82,6 +82,9 @@ Operational guides are maintained locally and excluded from Git publication.
 Web search falls back from instant answers to bounded search excerpts when an
 instant answer is unavailable. Kira summarizes those excerpts locally and appends
 their HTTPS citations. Search result pages are not downloaded.
+Configured charging time and technical specification questions require the
+enabled search tool before a model can answer from memory.
+If the model produces no summary, Kira returns a short attributed search excerpt.
 
 The optional `tts.playback_lead_in_ms` setting adds up to 500 milliseconds of
 silence before generated speech, preserving the original samples and sample

@@ -86,6 +86,22 @@ def load_server():
 
 
 class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_technical_questions_require_search_before_a_model_can_guess(self):
+        result = {'status': 'found', 'answer': 'Synthetic charging answer', 'sources': [{'title': 'Synthetic', 'url': 'https://example.org/charging', 'excerpt': 'Synthetic charging answer'}], 'message': ''}
+        service = Mock(return_value=result)
+        self.server.SERVICES_DYNAMIQUES['web_search'] = service
+        question = 'Quels sont les temps de recharge de la batterie du véhicule exemple ?'
+        with patch.object(self.server, '_chat_llm') as model:
+            for path in ('/chat', '/transcribe'):
+                response = await self.post_turn(path, question)
+                self.assertEqual(response.status_code, 200)
+                self.assertIn('https://example.org/charging', response.json()['reply'])
+                self.assertEqual(response.json()['ha_ack'], 'no_action')
+        self.assertEqual(service.call_count, 2)
+        service.assert_called_with(query=question)
+        model.assert_not_called()
+        self.server.ask_home_assistant.assert_not_called()
+
     async def test_search_evidence_is_summarized_without_household_context_or_tool_access(self):
         source = {'title': 'Synthetic charge data', 'url': 'https://example.org/charging', 'excerpt': 'Example E charges from 10 to 80 percent in 30 minutes.'}
         result = {'status': 'found', 'answer': '', 'sources': [source], 'message': ''}
@@ -115,6 +131,18 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
             model.assert_not_called()
         with patch.object(self.server, '_chat_llm', return_value={'content': ''}):
             self.assertEqual(self.server._search_tool_reply({'status': 'found', 'answer': '', 'sources': []}, 'Synthetic'), self.server.LANG.tool_no_result)
+
+    async def test_empty_search_summary_uses_a_bounded_attributed_excerpt(self):
+        for excerpt in ('Example E charges in 30 minutes at 11 kW.', 'Example E charges in 30 minutes at 11 kW. ' * 20):
+            sources = [{'title': 'Overview', 'url': 'https://example.org/overview', 'excerpt': 'Discover the example vehicle.'}, {'title': 'Charging', 'url': 'https://example.org/charging', 'excerpt': excerpt}]
+            result = {'status': 'found', 'answer': '', 'sources': sources}
+            with patch.object(self.server, '_chat_llm', return_value={'content': ''}):
+                reply = self.server._search_tool_reply(result, 'Synthetic charging question')
+            self.assertIn('30 minutes', reply)
+            self.assertIn('https://example.org/charging', reply)
+            self.assertNotIn('https://example.org/overview', reply)
+            self.assertLess(len(reply), 450)
+            self.assertEqual(len(result['sources']), 2)
 
     async def test_announcements_reject_empty_admin_configuration_and_invalid_input_before_work(self):
         self.server.API_TOKEN = ""

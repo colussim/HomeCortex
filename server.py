@@ -35,6 +35,7 @@ from services.explicit_memory import ExplicitMemoryCapacityError, MemoryCommands
 from services.home_assistant_tls import request_options as ha_request_options
 from services.home_command_routing import HomeCommandRouting
 from services.inference_progress import notify_inference_started
+from services.information_routing import requires_search
 from services.request_scheduler import (
     ExecutionSettings,
     RequestBusy,
@@ -842,6 +843,11 @@ def router_llm(user_text: str, satellite: dict) -> tuple[str, str, bool]:
         date=now,
     )
 
+    if "web_search" in SERVICES_DYNAMIQUES and requires_search(user_text, LANG._d):
+        return _execute_tools({"tool_calls": [{"function": {
+            "name": "web_search", "arguments": {"query": user_text},
+        }}]}, messages, sat_id)
+
     response = _chat_llm(messages, tools=KIRA_TOOLS)
 
     # ── Case 1: LLM wants to use a tool ──
@@ -876,6 +882,7 @@ def _search_tool_reply(result: dict, question: str) -> str:
     if result.get("status") != "found":
         return result.get("message") or LANG.tool_no_result
     reply = result.get("answer", "")
+    sources = result.get("sources", [])
     if not reply:
         followup = _chat_llm([
             {"role": "system", "content": LANG._d["search_reformulation"]},
@@ -885,10 +892,17 @@ def _search_tool_reply(result: dict, question: str) -> str:
         ])
         reply = followup.get("content", "").strip()
     if not reply:
-        return LANG.tool_no_result
+        if not sources:
+            return LANG.tool_no_result
+        source = max(sources, key=lambda item: sum(char.isdecimal() for char in item["excerpt"]))
+        excerpt = source["excerpt"]
+        if len(excerpt) > 320:
+            excerpt = excerpt[:320].rsplit(" ", 1)[0] + "..."
+        reply = LANG._d["search_excerpt"].format(source=source["url"].split("/")[2], excerpt=excerpt)
+        sources = [source]
     references = ", ".join(
         "[" + source["url"].split("/")[2] + "](" + source["url"] + ")"
-        for source in result.get("sources", [])
+        for source in sources
     )
     if references:
         reply += "\n" + LANG._d["search_sources"].format(sources=references)
