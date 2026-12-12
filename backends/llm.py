@@ -34,6 +34,8 @@ from typing import NotRequired, TypedDict
 
 from dotenv import load_dotenv
 
+from services.inference_profile import is_text_chat
+
 load_dotenv()
 
 
@@ -65,6 +67,10 @@ def _load_kira_config() -> dict:
     if thinking is not None and type(thinking) is not bool:
         raise ValueError("llm.ollama_think must be a boolean or null")
 
+    chat_thinking = llm.get("chat_ollama_think")
+    if chat_thinking is not None and type(chat_thinking) is not bool:
+        raise ValueError("llm.chat_ollama_think must be a boolean or null")
+
     return {
         "backend": llm["backend"],
         "model": llm["model"],
@@ -75,6 +81,7 @@ def _load_kira_config() -> dict:
         "num_predict": int(llm["num_predict"]),
         "ollama_keep_alive": keep_alive,
         "ollama_think": thinking,
+        "chat_ollama_think": chat_thinking,
     }
 
 
@@ -89,6 +96,7 @@ LLM_CTX = _cfg["context_size"]
 LLM_NUM_PREDICT = _cfg["num_predict"]
 LLM_KEEP_ALIVE = _cfg["ollama_keep_alive"]
 LLM_THINK: bool | None = _cfg["ollama_think"]
+CHAT_LLM_THINK: bool | None = _cfg["chat_ollama_think"]
 
 class ThinkingOptions(TypedDict):
     think: NotRequired[bool]
@@ -157,6 +165,11 @@ class _OllamaBackend:
             {} if LLM_THINK is None else {"think": LLM_THINK}
         )
 
+    def _chat_thinking_options(self) -> ThinkingOptions:
+        if is_text_chat() and CHAT_LLM_THINK is not None:
+            return {"think": CHAT_LLM_THINK}
+        return self._thinking_options
+
     def warmup(self, messages=None, tools=None) -> None:
         # Bound startup waiting and let SDK errors propagate to the startup handler.
         client = self._ollama.Client(timeout=60)
@@ -187,7 +200,7 @@ class _OllamaBackend:
             "model": LLM_MODEL,
             "messages": messages,
             "keep_alive": LLM_KEEP_ALIVE,
-            **self._thinking_options,
+            **self._chat_thinking_options(),
             "options": {
                 "temperature": LLM_TEMPERATURE,
                 "top_p": LLM_TOP_P,
@@ -221,7 +234,7 @@ class _OllamaBackend:
             model=LLM_MODEL,
             messages=messages,
             keep_alive=LLM_KEEP_ALIVE,
-            **self._thinking_options,
+            **self._chat_thinking_options(),
             options={
                 "temperature": LLM_TEMPERATURE,
                 "top_p": LLM_TOP_P,

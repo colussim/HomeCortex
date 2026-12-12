@@ -83,6 +83,20 @@ The dashboard follows the shared Obsidian Aurora design system, supports five
 appearance templates and switches between French and English. Configuration
 writes use revisions to prevent overwriting another administrator's changes.
 
+Text chat can select a faster Ollama inference profile through
+`llm.chat_ollama_think` in the private runtime `config/kira.yaml`. The development
+configuration sets it to `false` while keeping `llm.ollama_think: true` for voice.
+Omitting the chat setting or using `null` inherits the voice setting. Only models
+that support the selected thinking control should use an explicit override.
+The selection applies to the complete text turn, including tool followups.
+It preserves authentication, conversation ordering and voice model ownership.
+The chat still returns a complete JSON response rather than incremental text.
+
+Personalize the private `prompt_fr.txt` and `prompt_en.txt` before activation.
+The supplied templates contain anonymous owner and family placeholders that the
+model can repeat literally. Keep personal details outside the published source.
+Prompt and inference configuration changes take effect after a core restart.
+
 Optional Go telemetry exports HTTP durations, status codes and sanitized route
 traces to OpenObserve through verified OTLP HTTPS. It is disabled by default.
 Set `HOME_CORTEX_TELEMETRY_ENABLED=true`,

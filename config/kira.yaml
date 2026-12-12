@@ -38,6 +38,7 @@ llm:
   enabled: true                 # false = bypass mode only, without LLM
   ollama_keep_alive: -1         # Integer seconds; -1 keeps loaded, 0 unloads after each call
   ollama_think: true
+  chat_ollama_think: false
 
 # ── TTS — Text-to-Speech ──────────────────────────────────────────────────────
 tts:

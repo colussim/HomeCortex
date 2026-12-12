@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: MIT
 """Exercise Ollama startup and residency without loading models or credentials."""
 
+import contextlib
 import copy
 import importlib.util
 import os
@@ -11,6 +12,8 @@ import types
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, mock_open, patch
+
+from services.inference_profile import text_chat
 
 CONFIG = {
     "llm": {
@@ -204,6 +207,37 @@ class ResidencyTests(unittest.TestCase):
                 config = copy.deepcopy(CONFIG)
                 config["llm"]["ollama_think"] = value
                 with self.assertRaisesRegex(ValueError, "ollama_think"):
+                    load_backend(config)
+
+    def test_chat_thinking_override_and_inheritance_preserve_voice_and_warmup(self):
+        for voice in [None, False, True]:
+            for chat in [None, False, True]:
+                with self.subTest(voice=voice, chat=chat):
+                    config = copy.deepcopy(CONFIG)
+                    config["llm"].update(ollama_think=voice, chat_ollama_think=chat)
+                    module, sdk = load_backend(config)
+                    sdk.chat.return_value = {"message": {"content": "Synthetic"}}
+                    for scope, expected in [
+                        (text_chat, chat if chat is not None else voice),
+                        (contextlib.nullcontext, voice),
+                    ]:
+                        with scope():
+                            module.chat([])
+                            module._backend_instance.chat_with_tool_result([], "", "")
+                            module.warmup()
+                        for call in sdk.chat.call_args_list[-2:]:
+                            self.assertEqual(call.kwargs.get("think"), expected)
+                            self.assertEqual("think" in call.kwargs, expected is not None)
+                        warm = sdk.Client.return_value.generate.call_args.kwargs
+                        self.assertEqual(warm.get("think"), voice)
+                        self.assertEqual("think" in warm, voice is not None)
+
+    def test_invalid_chat_thinking_fails_before_provider_access(self):
+        for value in [0, 1, "false", "true", "low", [], {}]:
+            with self.subTest(value=value):
+                config = copy.deepcopy(CONFIG)
+                config["llm"]["chat_ollama_think"] = value
+                with self.assertRaisesRegex(ValueError, "chat_ollama_think"):
                     load_backend(config)
 
 

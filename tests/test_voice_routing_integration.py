@@ -21,6 +21,8 @@ from unittest.mock import MagicMock, Mock, patch
 import httpx
 import yaml
 
+from services.inference_profile import is_text_chat
+
 
 def load_server():
     backends = types.ModuleType("backends")
@@ -86,6 +88,22 @@ def load_server():
 
 
 class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_text_profile_reaches_model_without_leaking_into_voice(self):
+        profiles = []
+
+        def respond(*_args, **_kwargs):
+            profiles.append(is_text_chat())
+            return {"content": "Synthetic answer", "raw": {}}
+
+        self.server.llm.chat.side_effect = respond
+        for path in ("/chat", "/transcribe", "/chat"):
+            response = await self.post_turn(path, "Explain a rainbow")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["reply"], "Synthetic answer")
+            self.assertFalse(is_text_chat())
+        self.assertEqual(profiles, [True, False, True])
+        self.server.ask_home_assistant.assert_not_called()
+
     async def test_technical_questions_require_search_before_a_model_can_guess(self):
         result = {'status': 'found', 'answer': 'Synthetic charging answer', 'sources': [{'title': 'Synthetic', 'url': 'https://example.org/charging', 'excerpt': 'Synthetic charging answer'}], 'message': ''}
         service = Mock(return_value=result)

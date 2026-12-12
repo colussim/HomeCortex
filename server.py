@@ -35,6 +35,7 @@ from services.diagnostics import report_failure
 from services.explicit_memory import ExplicitMemoryCapacityError, MemoryCommands
 from services.home_assistant_tls import request_options as ha_request_options
 from services.home_command_routing import HomeCommandRouting
+from services.inference_profile import text_chat
 from services.inference_progress import notify_inference_started
 from services.information_routing import requires_search
 from services.request_scheduler import (
@@ -1508,14 +1509,10 @@ async def proactive_alert(request: Request):
 @app.post("/chat")
 async def chat_text(request: Request):
     """
-    Text interface — uses EXACTLY the same pipeline as /transcribe
-    but without the Whisper STT step.
+    Authenticate text requests and share routing with the voice pipeline.
 
-    The text is injected directly after transcription,
-    then process_kira_pipeline() handles everything: bypasses, LLM, HA, TTS.
-
-    Body JSON :
-      { "text": "allume lampe salon", "room": "bureau" }
+    Text requests select their configured inference profile without speech
+    recognition or synthesis. The response contract remains unchanged.
     """
     # ──------------------------- Auth ──-------------------------
     token     = request.headers.get("X-Token", "")
@@ -1554,10 +1551,9 @@ async def chat_text(request: Request):
 
     logging.getLogger(__name__).info("Chat turn received", extra={"characters": len(text)})
 
-    # ──------------------------- Pipeline identical to /transcribe — without Whisper ──-------------------------
-    # We reuse exactly process_kira by injecting user_text directly
     try:
-        result = await _dispatch(satellite["id"], _run_pipeline, text, satellite)
+        with text_chat():
+            result = await _dispatch(satellite["id"], _run_pipeline, text, satellite)
         return result
     except HTTPException:
         raise
