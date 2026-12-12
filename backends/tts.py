@@ -96,6 +96,9 @@ TTS_BACKEND = "elevenlabs" if (_el_enabled and EL_API_KEY) else "piper"
 # Cache TTS
 TTS_CACHE_ENABLED = _cfg["cache_enabled"]
 TTS_CACHE_DB      = _cfg["cache_db"]
+PLAYBACK_LEAD_IN_MS = _cfg.get("playback_lead_in_ms", 0)
+if type(PLAYBACK_LEAD_IN_MS) is not int or not 0 <= PLAYBACK_LEAD_IN_MS <= 500:
+    raise ValueError("tts.playback_lead_in_ms must be an integer between 0 and 500")
         
 _tts_cache: TTSCache | None = None
 
@@ -243,7 +246,7 @@ def synthesize(text: str) -> bytes | None:
         if cached:
             record("cache_hit", 0)
             print(f"TTS cache hit ({TTS_BACKEND})")
-            return cached
+            return _prepare_playback(cached)
 
     # Cache miss — generate via the backend
     record("cache_miss", 0)
@@ -253,7 +256,33 @@ def synthesize(text: str) -> bytes | None:
     if cache and wav and len(wav) > 44:
         cache.set(clean, profile, wav)
 
-    return wav
+    return _prepare_playback(wav) if wav else wav
+
+
+def _prepare_playback(wav_bytes: bytes) -> bytes:
+    """Let the satellite output settle without changing speech samples or pace."""
+    if not PLAYBACK_LEAD_IN_MS:
+        return wav_bytes
+    try:
+        with wave.open(io.BytesIO(wav_bytes), "rb") as source:
+            if source.getnchannels() != 1 or source.getsampwidth() != 2:
+                raise ValueError("Playback preparation requires mono PCM16 WAV")
+            rate = source.getframerate()
+            if rate not in {8000, 16000, 22050, 24000, 32000, 44100, 48000}:
+                raise ValueError("Unsupported playback sample rate")
+            frames = source.getnframes()
+            pcm = source.readframes(frames)
+            if len(pcm) != frames * 2:
+                raise ValueError("Playback WAV contains incomplete audio frames")
+    except (wave.Error, EOFError):
+        raise ValueError("Invalid playback WAV") from None
+    output = io.BytesIO()
+    with wave.open(output, "wb") as target:
+        target.setnchannels(1)
+        target.setsampwidth(2)
+        target.setframerate(rate)
+        target.writeframes(b"\x00\x00" * (rate * PLAYBACK_LEAD_IN_MS // 1000) + pcm)
+    return output.getvalue()
 
 
 def warmup() -> None:

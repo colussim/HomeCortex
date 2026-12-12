@@ -79,6 +79,15 @@ Detailed documentation:
 
 Operational guides are maintained locally and excluded from Git publication.
 
+Web search falls back from instant answers to bounded search excerpts when an
+instant answer is unavailable. Kira summarizes those excerpts locally and appends
+their HTTPS citations. Search result pages are not downloaded.
+
+The optional `tts.playback_lead_in_ms` setting adds up to 500 milliseconds of
+silence before generated speech, preserving the original samples and sample
+rate. Its default is zero. Cached provider audio is retained without the added
+silence.
+
 - [Installation and initialization kit](docs/INSTALLATION.md)
 - [Control Plane API and dashboard](docs/CONTROL-PLANE.md)
 - [Release history and changelog](CHANGELOG.md)
@@ -88,6 +97,7 @@ Operational guides are maintained locally and excluded from Git publication.
 - [Home Assistant HTTPS client and device security](docs/operations/home-assistant-https.md)
 - [Local Python security rules and verification evidence](docs/development/python-security.md)
 - [Python qualification and measurement policy](docs/development/python-quality.md)
+- [Bounded search evidence and speech playback start](docs/operations/search-and-playback-start.md)
 - [Mac Studio boot services and Semaphore deployment](docs/deployment/macstudio-boot-and-semaphore.md)
 - [Mac Studio Ollama preload and residency correction](docs/operations/macstudio-llm-residency.md)
 - [First-response context and Whisper warm-up measurements](docs/operations/context-whisper-latency.md)

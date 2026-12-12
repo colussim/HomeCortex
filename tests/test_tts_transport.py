@@ -17,7 +17,7 @@ from unittest.mock import Mock, mock_open, patch
 _UNSET = object()
 
 
-def load_tts(output_format: str = "pcm_16000", *, speed: object = _UNSET) -> types.ModuleType:
+def load_tts(output_format: str = "pcm_16000", *, speed: object = _UNSET, lead_in: object = _UNSET) -> types.ModuleType:
     config = {
         "tts": {
             "piper_model": "synthetic",
@@ -35,6 +35,8 @@ def load_tts(output_format: str = "pcm_16000", *, speed: object = _UNSET) -> typ
     }
     if speed is not _UNSET:
         config["tts"]["elevenlabs_speed"] = speed
+    if lead_in is not _UNSET:
+        config["tts"]["playback_lead_in_ms"] = lead_in
     spec = importlib.util.spec_from_file_location(
         "isolated_tts",
         Path(os.environ.get("HOMECORTEX_TEST_TTS", Path(__file__).parents[1] / "backends/tts.py")),
@@ -57,6 +59,54 @@ def load_tts(output_format: str = "pcm_16000", *, speed: object = _UNSET) -> typ
 
 
 class TTSTransportTests(unittest.TestCase):
+    def test_playback_lead_in_preserves_speech_samples_at_supported_rates(self):
+        for rate in (16000, 48000):
+            tts = load_tts(lead_in=150)
+            pcm = b"\x01\x00\xff\x7f\x00\x80" * 100
+            original = tts._pcm_to_wav(pcm, rate)
+            prepared = tts._prepare_playback(original)
+            with wave.open(io.BytesIO(prepared), "rb") as audio:
+                self.assertEqual(audio.getframerate(), rate)
+                self.assertEqual(audio.getnframes(), len(pcm) // 2 + rate * 150 // 1000)
+                self.assertEqual(audio.readframes(audio.getnframes()), b"\x00\x00" * (rate * 150 // 1000) + pcm)
+            self.assertEqual(load_tts(lead_in=0)._prepare_playback(original), original)
+
+    def test_cached_and_generated_audio_receive_one_lead_in_without_polluting_cache(self):
+        tts = load_tts(lead_in=150)
+        original = tts._pcm_to_wav(b"\x01\x00" * 100)
+        cache = Mock()
+        cache.get.side_effect = [None, original]
+        backend = Mock()
+        backend.synthesize.return_value = original
+        with patch.object(tts, '_get_cache', return_value=cache), patch.object(tts, '_load_backend', return_value=backend):
+            generated = tts.synthesize('Synthetic')
+            cached = tts.synthesize('Synthetic')
+        self.assertEqual(generated, cached)
+        cache.set.assert_called_once_with('Synthetic', tts._cache_backend_key(), original)
+        backend.synthesize.assert_called_once()
+        backend.synthesize.return_value = None
+        with patch.object(tts, '_get_cache', return_value=None), patch.object(tts, '_load_backend', return_value=backend):
+            self.assertIsNone(tts.synthesize('Synthetic'))
+
+    def test_playback_lead_in_validates_configuration_and_wav_structure(self):
+        for invalid in (-1, 501, True, 1.5, '150', None):
+            with self.subTest(value=invalid), self.assertRaisesRegex(ValueError, 'playback_lead_in_ms'):
+                load_tts(lead_in=invalid)
+        tts = load_tts(lead_in=150)
+        valid = tts._pcm_to_wav(b"\x01\x00" * 10)
+        for invalid in (b'', b'invalid', valid[:-4]):
+            with self.assertRaises(ValueError):
+                tts._prepare_playback(invalid)
+        for channels, width, rate in ((2, 2, 16000), (1, 1, 16000), (1, 2, 96000)):
+            output = io.BytesIO()
+            with wave.open(output, 'wb') as audio:
+                audio.setnchannels(channels)
+                audio.setsampwidth(width)
+                audio.setframerate(rate)
+                audio.writeframes(b'\x00' * 20)
+            with self.assertRaises(ValueError):
+                tts._prepare_playback(output.getvalue())
+
     def test_cached_speech_never_logs_private_memory_text(self):
         tts = load_tts()
         wav = tts._pcm_to_wav(b"\x00\x00" * 20)

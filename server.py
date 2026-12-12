@@ -872,6 +872,29 @@ def router_llm(user_text: str, satellite: dict) -> tuple[str, str, bool]:
     return "SPEECH", reply, detect_expect_reply(reply)
 
 
+def _search_tool_reply(result: dict, question: str) -> str:
+    if result.get("status") != "found":
+        return result.get("message") or LANG.tool_no_result
+    reply = result.get("answer", "")
+    if not reply:
+        followup = _chat_llm([
+            {"role": "system", "content": LANG._d["search_reformulation"]},
+            {"role": "user", "content": json.dumps(
+                {"question": question, "evidence": result["sources"]}, ensure_ascii=False,
+            )},
+        ])
+        reply = followup.get("content", "").strip()
+    if not reply:
+        return LANG.tool_no_result
+    references = ", ".join(
+        "[" + source["url"].split("/")[2] + "](" + source["url"] + ")"
+        for source in result.get("sources", [])
+    )
+    if references:
+        reply += "\n" + LANG._d["search_sources"].format(sources=references)
+    return reply
+
+
 def _execute_tools(response: dict, messages: list, sat_id: int) -> tuple[str, str, bool]:
     """Executes the tool_calls and returns the final response."""
     for call in response.get("tool_calls", []):
@@ -886,12 +909,14 @@ def _execute_tools(response: dict, messages: list, sat_id: int) -> tuple[str, st
         if func_name not in SERVICES_DYNAMIQUES:
             return "SPEECH", LANG.tool_unknown, False
 
-        print(f"🛠️  Kira utilise : {func_name}({args})")
+        logging.getLogger(__name__).info("Assistant tool requested", extra={"tool": func_name})
         resultat = SERVICES_DYNAMIQUES[func_name](**args)
 
         # Tools that return natural text → direct response without LLM
         DIRECT_REPLY_TOOLS = {"get_ha_state", "get_weather", "web_search"}
-        if func_name in DIRECT_REPLY_TOOLS:
+        if func_name == "web_search" and isinstance(resultat, dict):
+            reply = _search_tool_reply(resultat, messages[-1]["content"])
+        elif func_name in DIRECT_REPLY_TOOLS:
             reply = str(resultat).strip()
             if not reply or len(reply) < 3:
                 reply = LANG.tool_no_result

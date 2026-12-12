@@ -1,22 +1,15 @@
-"""
-services/web_search.py — Web search via DuckDuckGo Instant Answer API
+# Author: Emmanuel COLUSSI
+# Copyright (c) 2026 Emmanuel COLUSSI
+# SPDX-License-Identifier: MIT
+"""Return bounded search evidence without visiting result URLs."""
 
-No API key, no account, no cost.
-Used by Kira when the LLM does not know a person or a topic.
-
-Examples of questions that trigger this tool:
-  "Who is Emmanuel Macron?"
-  "What is the CERN?"
-  "What is the height of Mount Everest?"
-  "Who invented the telephone?"
-
-DuckDuckGo Instant Answer returns:
-  - AbstractText : Wikipedia summary of the entity
-  - Answer       : direct answer for factual questions
-  - Definition   : definition for terms
-"""
-
-from typing import TYPE_CHECKING
+import ipaddress
+import json
+import re
+import time
+from html.parser import HTMLParser
+from typing import TYPE_CHECKING, Literal, TypedDict
+from urllib.parse import parse_qs, quote, urlsplit
 
 import requests
 
@@ -24,103 +17,163 @@ if TYPE_CHECKING:
     from services.config_loader import LangConfig
 
 _LANG: LangConfig | None
-
 try:
     from services.config_loader import LANG as _LANG
 except ImportError:
     _LANG = None
 
 DDGO_URL = "https://api.duckduckgo.com/"
-TIMEOUT  = 6   # seconds — quick or we give up
+SEARCH_URL = "https://html.duckduckgo.com/html/"
+MAX_BODY = 1024 * 1024
+MAX_QUERY = 500
+SEARCH_SECONDS = 12
 
 
-def run(query: str) -> str:
-    """
-    Searches for information on DuckDuckGo and returns
-    a short phrase ready to be read aloud.
+class SearchSource(TypedDict):
+    title: str
+    url: str
+    excerpt: str
 
-    Args:
-        query : question or topic to search for (ex: "Emmanuel Macron", "CERN")
 
-    Returns:
-        str : concise answer in French, or failure message
-    """
+class SearchResult(TypedDict):
+    status: Literal["found", "not_found", "timeout", "error"]
+    answer: str
+    sources: list[SearchSource]
+    message: str
+
+
+def _message(key: str, **values: str) -> str:
+    resources = _LANG._d if _LANG is not None else {}
+    return resources.get(key, key).format(**values)
+
+
+def _clean(text: str, limit: int = 600) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", text)).strip()[:limit]
+
+
+def _source_url(value: str) -> str:
     try:
-        r = requests.get(
-            DDGO_URL,
-            params={
-                "q":              query,
-                "format":         "json",
-                "no_html":        "1",
-                "skip_disambig":  "1",
-                "no_redirect":    "1",
-                "kl": (_LANG._d["ddg_locale"]
-                       if _LANG and hasattr(_LANG, "_d") else "fr-fr"),
-            },
-            timeout=TIMEOUT,
-            headers={"User-Agent": "Kira-VoiceAssistant/1.0"}
-        )
-        r.raise_for_status()
-        data = r.json()
-
-    except requests.exceptions.Timeout:
-        return (_LANG._d.get("search_timeout", "Search timeout.")
-                if _LANG and hasattr(_LANG, "_d") else "Search timeout.")
-    except (requests.RequestException, OSError, ValueError, TypeError, KeyError) as e:
-        msg = (_LANG._d.get("search_error", "Search error: {error}")
-               if _LANG and hasattr(_LANG, "_d") else "Search error: {error}")
-        return msg.format(error=str(e)[:60])
-
-    # ── Priority 1: direct answer (calculations, conversions, precise facts)
-    answer = (data.get("Answer") or "").strip()
-    if answer and len(answer) < 300:
-        return _clean(answer)
-
-    # ── Priority 2: Wikipedia summary (people, places, concepts)
-    abstract = (data.get("AbstractText") or "").strip()
-    if abstract:
-        # Truncate to 2 sentences max for voice reading
-        sentences = abstract.replace("! ", ". ").replace("? ", ". ").split(". ")
-        short = ". ".join(s.strip() for s in sentences[:2] if s.strip())
-        if short and not short.endswith("."):
-            short += "."
-        return _clean(short)
-
-    # ── Priority 3: definition
-    definition = (data.get("Definition") or "").strip()
-    if definition and len(definition) < 300:
-        return _clean(definition)
-
-    # ── Priority 4: related topics (if no direct answer)
-    related = data.get("RelatedTopics", [])
-    for topic in related[:2]:
-        if isinstance(topic, dict):
-            text = (topic.get("Text") or "").strip()
-            if text and len(text) > 30:
-                sentences = text.split(". ")
-                return _clean(sentences[0] + ".")
-
-    # ── Failure: no information found
-    msg = (_LANG._d.get("search_not_found", "No information found about {query}.")
-           if _LANG and hasattr(_LANG, "_d") else "No information found about {query}.")
-    return msg.format(query=query)
+        parsed = urlsplit(value)
+        if parsed.hostname in {"duckduckgo.com", "html.duckduckgo.com"} and parsed.path == "/l/":
+            value = parse_qs(parsed.query).get("uddg", [""])[0]
+            parsed = urlsplit(value)
+        host = parsed.hostname or ""
+        if (parsed.scheme != "https" or parsed.username is not None or parsed.password is not None
+                or parsed.port not in (None, 443) or "." not in host
+                or host.endswith((".local", ".localhost", ".internal", ".lan"))
+                or any(char.isspace() or char in "<>\\" for char in value)):
+            return ""
+        try:
+            if not ipaddress.ip_address(host).is_global:
+                return ""
+        except ValueError:
+            pass
+        return quote(value, safe=":/?&=#%+,-._~")[:2048]
+    except ValueError:
+        return ""
 
 
-def _clean(text: str) -> str:
-    """Cleans up text for speech reading — removes HTML/wiki artifacts."""
-    import re
-    # Remove wiki references [1], [2]...
-    text = re.sub(r"\[\d+\]", "", text)
-    # Remove residual HTML tags
-    text = re.sub(r"<[^>]+>", "", text)
-    # Normalize spaces
-    text = re.sub(r"\s+", " ", text).strip()
-    return text
+class _ResultsParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.results: list[SearchSource] = []
+        self.field = ""
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag != "a":
+            return
+        attributes = dict(attrs)
+        classes = (attributes.get("class") or "").split()
+        self.field = ""
+        if "result__a" in classes:
+            url = _source_url(attributes.get("href") or "")
+            if url and len(self.results) < 10:
+                self.results.append({"title": "", "url": url, "excerpt": ""})
+                self.field = "title"
+        elif "result__snippet" in classes and self.results:
+            url = _source_url(attributes.get("href") or "")
+            if url == self.results[-1]["url"]:
+                self.field = "excerpt"
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a":
+            self.field = ""
+
+    def handle_data(self, data: str) -> None:
+        if self.field == "title":
+            self.results[-1]["title"] += data
+        elif self.field == "excerpt":
+            self.results[-1]["excerpt"] += data
 
 
-# ── Quick test ────────────────────────────────────────────────────────────────
-if __name__ == "__main__":
-    import sys
-    query = " ".join(sys.argv[1:]) if len(sys.argv) > 1 else "Steve Jobs"
-    print(f"Search : '{query}'")
-    print(f"Result : {run(query)}")
+def _download(url: str, params: dict[str, str], deadline: float) -> bytes:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise requests.Timeout("Search deadline exceeded")
+    with requests.get(
+        url, params=params, timeout=(min(3.05, remaining), min(6, remaining)),
+        headers={"User-Agent": "Kira-VoiceAssistant/1.0"}, verify=True,
+        allow_redirects=False, stream=True,
+    ) as response:
+        if response.status_code != 200:
+            raise ValueError("Search provider unavailable")
+        chunks = bytearray()
+        for chunk in response.iter_content(chunk_size=16384):
+            if time.monotonic() >= deadline:
+                raise requests.Timeout("Search deadline exceeded")
+            chunks.extend(chunk)
+            if len(chunks) > MAX_BODY:
+                raise ValueError("Search response exceeds the allowed size")
+        return bytes(chunks)
+
+
+def _instant(data: object) -> tuple[str, list[SearchSource]]:
+    if not isinstance(data, dict):
+        raise TypeError("Invalid instant answer schema")
+    for field in ("Answer", "AbstractText", "Definition"):
+        value = data.get(field)
+        if isinstance(value, str) and value.strip():
+            answer = _clean(value)
+            url = _source_url(data.get("AbstractURL", "")) if isinstance(data.get("AbstractURL", ""), str) else ""
+            sources: list[SearchSource] = []
+            if url:
+                sources.append({"title": str(data.get("Heading") or urlsplit(url).hostname), "url": url, "excerpt": answer})
+            return answer, sources
+    return "", []
+
+
+def run(query: str) -> SearchResult:
+    if (not isinstance(query, str) or not query.strip() or len(query) > MAX_QUERY
+            or any(ord(char) < 32 for char in query)):
+        raise ValueError("Search query must contain between 1 and 500 printable characters")
+    deadline = time.monotonic() + SEARCH_SECONDS
+    result: SearchResult = {"status": "not_found", "answer": "", "sources": [], "message": ""}
+    try:
+        body = _download(DDGO_URL, {"q": query, "format": "json", "no_html": "1", "skip_disambig": "1", "no_redirect": "1"}, deadline)
+        answer, sources = _instant(json.loads(body))
+        if answer:
+            return {"status": "found", "answer": answer, "sources": sources, "message": ""}
+        locale = _LANG._d.get("ddg_locale", "en-us") if _LANG is not None else "en-us"
+        body = _download(SEARCH_URL, {"q": query, "kl": locale}, deadline)
+        text = body.decode("utf-8")
+        if "challenge-form" in text or "anomaly.js" in text:
+            raise ValueError("Search provider requires interactive verification")
+        parser = _ResultsParser()
+        parser.feed(text)
+        seen = set()
+        for source in parser.results:
+            source = {"title": _clean(source["title"], 160), "url": source["url"], "excerpt": _clean(source["excerpt"])}
+            if source["excerpt"] and source["url"] not in seen:
+                seen.add(source["url"])
+                result["sources"].append(source)
+            if len(result["sources"]) == 3:
+                break
+        if result["sources"]:
+            result["status"] = "found"
+            return result
+        result["message"] = _message("search_not_found", query=query)
+    except requests.Timeout:
+        result.update({"status": "timeout", "message": _message("search_timeout")})
+    except (requests.RequestException, OSError, ValueError, TypeError, KeyError):
+        result.update({"status": "error", "message": _message("search_unavailable")})
+    return result

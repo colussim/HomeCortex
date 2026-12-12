@@ -86,6 +86,36 @@ def load_server():
 
 
 class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_search_evidence_is_summarized_without_household_context_or_tool_access(self):
+        source = {'title': 'Synthetic charge data', 'url': 'https://example.org/charging', 'excerpt': 'Example E charges from 10 to 80 percent in 30 minutes.'}
+        result = {'status': 'found', 'answer': '', 'sources': [source], 'message': ''}
+        self.server.SERVICES_DYNAMIQUES['web_search'] = Mock(return_value=result)
+        call = {'function': {'name': 'web_search', 'arguments': {'query': 'Synthetic private query'}}}
+        for language in ('en', 'fr'):
+            from services.config_loader import LangConfig
+
+            data = yaml.safe_load((Path(__file__).parents[1] / 'config/lang' / (language + '.yaml')).read_text())
+            self.server.LANG = LangConfig(data)
+            with patch.object(self.server, '_chat_llm', return_value={'content': 'Synthetic grounded response', 'tool_calls': [{'function': {'name': 'get_ha_state'}}]}) as model, contextlib.redirect_stdout(io.StringIO()) as captured:
+                category, reply, _ = self.server._execute_tools({'tool_calls': [call]}, [{'role': 'system', 'content': 'Private household context'}, {'role': 'user', 'content': 'Synthetic question'}], -1001)
+            self.assertEqual(category, 'SPEECH')
+            self.assertIn('[example.org](https://example.org/charging)', reply)
+            self.assertIn('Synthetic grounded response', reply)
+            self.assertNotIn('Synthetic private query', captured.getvalue())
+            self.assertNotIn('Private household context', json.dumps(model.call_args.args))
+            self.assertEqual(model.call_args.kwargs, {})
+            self.assertEqual(json.loads(model.call_args.args[0][1]['content'])['evidence'], [source])
+            self.server.ask_home_assistant.assert_not_called()
+
+    async def test_search_direct_answers_failures_and_empty_summary(self):
+        with patch.object(self.server, '_chat_llm') as model:
+            self.assertEqual(self.server._search_tool_reply({'status': 'error', 'message': 'Synthetic unavailable'}, 'Synthetic'), 'Synthetic unavailable')
+            self.assertEqual(self.server._search_tool_reply({'status': 'error'}, 'Synthetic'), self.server.LANG.tool_no_result)
+            self.assertEqual(self.server._search_tool_reply({'status': 'found', 'answer': 'Synthetic direct', 'sources': []}, 'Synthetic'), 'Synthetic direct')
+            model.assert_not_called()
+        with patch.object(self.server, '_chat_llm', return_value={'content': ''}):
+            self.assertEqual(self.server._search_tool_reply({'status': 'found', 'answer': '', 'sources': []}, 'Synthetic'), self.server.LANG.tool_no_result)
+
     async def test_announcements_reject_empty_admin_configuration_and_invalid_input_before_work(self):
         self.server.API_TOKEN = ""
         response = await self.client.post("/alert", json={"text": "Synthetic"})
