@@ -1,0 +1,36 @@
+{
+  "profile": "nordic",
+  "width": 720,
+  "height": 720,
+  "format": "png",
+  "base": "base.png",
+  "source_width": 1254,
+  "mask": "ellipse-0.23",
+  "regions": {
+    "mouth": {
+      "x": 269,
+      "y": 337,
+      "w": 176,
+      "h": 110,
+      "patches": [
+        "rest",
+        "m_small",
+        "m_mid",
+        "m_open",
+        "m_round",
+        "m_ou",
+        "m_teeth"
+      ]
+    },
+    "eyes": {
+      "x": 244,
+      "y": 216,
+      "w": 226,
+      "h": 86,
+      "patches": [
+        "rest",
+        "e_closed"
+      ]
+    }
+  }
+}

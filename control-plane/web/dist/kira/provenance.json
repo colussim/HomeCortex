@@ -1,0 +1,18 @@
+{
+  "source": "AI-Voice-Satellite/assets/kira/nordic/packaged",
+  "profile": "nordic",
+  "files": {
+    "atlas.json": "0397773ab447f5a2e3fce3e6cc533a05af9e6fd85dc4da101a79ace70d91977f",
+    "base.png": "be9b8fc7d14ea3b8c5ae2f82c815946d55fd1367e02fe8cc4ca3330a33fa7ba7",
+    "eyes/e_closed.png": "df2190e9a4088e975bdf30dad2c20b2a3eefe49a8df978a89c23edfdd36405cc",
+    "eyes/rest.png": "03f723fd878a50ac1ee37fd05bb10bcb1c155ee4e3863de3a87cd5192476f4a7",
+    "mouth/m_mid.png": "8c39e1ae8c14b0e1169175089fabf35ac1e76aa6c5d1b09dff9142d490bcfd0b",
+    "mouth/m_open.png": "f32d9f7eee1bfffde8dd71b2f4a763e14aa0839ec084d436a871f12fc0990f14",
+    "mouth/m_ou.png": "f3431cc26e0023afdffd86a1f938cbd08f7d579d5810300193eb40d4680a2bd8",
+    "mouth/m_round.png": "bf797d2339c33d99595109503d0e1ecee7c6e1bba50f47b33c46d09226436ebd",
+    "mouth/m_small.png": "8c3a1006925079e4ab01b1f8a0f891724b7caa504373be619e5f053284f52a24",
+    "mouth/m_teeth.png": "60db6e1337d16aa5df0e0ed9b578fbcd1fa5e2938eaf053808ea13c2f59fda7f",
+    "mouth/rest.png": "9e72fe2fb97a4686472335c3f2e2f270bae5563fa30671aafe5171fccbde6699"
+  },
+  "origin": "Existing user supplied Nordic Tab5 artwork, copied without image edits."
+}

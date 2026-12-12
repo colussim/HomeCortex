@@ -75,6 +75,7 @@ type server struct {
 	lastDiskAt time.Time
 	lastDisk   uint64
 	configMu   sync.Mutex
+	speechMu   sync.Mutex
 	auth       *adminAuth
 	webDir     string
 	allowLAN   bool
@@ -232,6 +233,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/backups", s.handleCreateBackup)
 	mux.HandleFunc("POST /api/v1/backups/{name}/restore", s.handleRestoreBackup)
 	mux.HandleFunc("POST /api/v1/chat", s.handleChat)
+	mux.HandleFunc("POST /api/v1/chat/speech", s.handleChatSpeech)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown API endpoint")
 	})

@@ -117,6 +117,14 @@ The selection applies to the complete text turn, including tool followups.
 It preserves authentication, conversation ordering and voice model ownership.
 The chat still returns a complete JSON response rather than incremental text.
 
+The conversation screen includes Kira’s Nordic Tab5 portrait with optional facial
+animation. Select **Read aloud** on a reply to hear the configured Kira voice.
+Mouth movement follows the played audio, with approximate articulation, blinks
+and subtle head movement. **Stop reading** cancels synthesis or playback. The
+animation checkbox and system reduced motion preference provide a static
+portrait. Speech failures preserve the written reply. This uses the existing
+voice provider configuration and administrator authentication.
+
 Personalize the private `prompt_fr.txt` and `prompt_en.txt` before activation.
 The supplied templates contain anonymous owner and family placeholders that the
 model can repeat literally. Keep personal details outside the published source.

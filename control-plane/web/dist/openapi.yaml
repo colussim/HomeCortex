@@ -1777,6 +1777,49 @@ paths:
         schema:
           type: string
           pattern: "^homecortex-.*\\.zip$"
+  "/api/v1/chat/speech":
+    post:
+      summary: Read text using the configured Kira voice
+      operationId: post__api_v1_chat_speech
+      description: >-
+        Uses the existing authenticated Core /tts scheduler and configured voice.
+        The Core credential stays on the server. Only one synthesis is admitted
+        at a time, with a 90 second deadline and no automatic retry. Audio is
+        limited to 24 MiB and returned with Cache-Control no-store. Optional
+        external TTS providers follow the existing private runtime configuration.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties:
+                text:
+                  type: string
+                  minLength: 1
+                  maxLength: 8000
+            example:
+              text: Hello, how can I help you?
+      responses:
+        '200':
+          description: Generated RIFF WAVE audio
+          content:
+            audio/wav:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Invalid, empty or oversized request
+        '401':
+          description: Administrator authentication required
+        '403':
+          description: Forbidden client, host or origin
+        '429':
+          description: Another speech synthesis is in progress
+        '502':
+          description: Runtime failure, deadline exceeded or invalid audio
   "/api/v1/chat":
     post:
       summary: Proxy conversation to Kira

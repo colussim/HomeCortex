@@ -150,7 +150,7 @@ export function App() {
             <Resources active={page === 'resources'} />
           </section>
           <section hidden={page !== 'chat'} aria-label={t.tabs.chat}>
-            <Chat />
+            <Chat active={page === 'chat'} />
           </section>
           <section hidden={page !== 'logs'} aria-label={t.tabs.logs}>
             <Logs active={page === 'logs'} services={state.services} />

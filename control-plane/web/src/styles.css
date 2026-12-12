@@ -503,6 +503,13 @@ dt {
   opacity: 0.55;
 }
 .chat-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--oa-space-6);
+}
+.chat-conversation {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: var(--oa-space-6);
@@ -512,11 +519,91 @@ dt {
   align-items: center;
   gap: var(--oa-space-4);
 }
-.chat-identity img {
-  width: var(--oa-space-12);
-  height: var(--oa-space-12);
-  border-radius: var(--oa-radius-md);
-  object-fit: cover;
+.companion-panel {
+  min-width: 0;
+  overflow: hidden;
+  background: var(--oa-bg-surface);
+  border: 1px solid var(--oa-border-subtle);
+  border-radius: var(--oa-radius-lg);
+}
+.companion-details {
+  display: grid;
+  gap: var(--oa-space-3);
+  padding: var(--oa-space-6);
+}
+.companion-motion {
+  display: flex;
+  gap: var(--oa-space-2);
+  align-items: center;
+  min-height: 44px;
+}
+.companion-portrait {
+  position: relative;
+  aspect-ratio: 1;
+  overflow: hidden;
+}
+.companion-artwork {
+  position: absolute;
+  inset: 0;
+}
+.companion-base {
+  display: block;
+  width: 100%;
+}
+.companion-mouth {
+  position: absolute;
+  left: 37.3611%;
+  top: 46.8056%;
+  width: 24.4444%;
+  height: 15.2778%;
+  mask-image: radial-gradient(ellipse, black 50%, transparent 73%);
+}
+.companion-mouth img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity 80ms linear;
+}
+.companion-eyes {
+  position: absolute;
+  left: 33.8889%;
+  top: 30%;
+  width: 31.3889%;
+  height: 11.9444%;
+  opacity: 0;
+  mask-image: radial-gradient(ellipse, black 52%, transparent 74%);
+}
+.companion-artwork-warning {
+  position: absolute;
+  bottom: 0;
+  padding: var(--oa-space-3);
+  background: var(--oa-bg-surface);
+}
+@media (max-width: 1100px) {
+  .chat-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .companion-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 200px) minmax(0, 1fr);
+  }
+}
+@media (max-width: 520px) {
+  .companion-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .companion-portrait {
+    width: 100%;
+    max-width: 320px;
+    justify-self: center;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .companion-mouth img {
+    transition: none;
+  }
 }
 .messages {
   display: flex;

@@ -268,5 +268,20 @@
       "ollama_invalid_response": "Ollama returned an invalid response.",
       "generic": "The operation could not be completed."
     }
+  },
+  "companion": {
+    "title": "Your companion",
+    "portrait": "Kira, animated companion from the Tab5 portrait",
+    "ready": "Ready to chat",
+    "thinking": "Thinking…",
+    "preparing": "Preparing Kira’s voice…",
+    "speaking": "Kira is speaking",
+    "motion": "Animate the face",
+    "hint": "Read a reply with Kira’s configured voice. Mouth movement follows the audio.",
+    "unsupported": "Voice playback is unavailable in this browser.",
+    "read": "Read aloud",
+    "stop": "Stop reading",
+    "failed": "Voice playback failed. Your reply is preserved. Try reading it again.",
+    "artworkFailed": "Facial animation is unavailable."
   }
 }
