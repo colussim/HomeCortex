@@ -424,11 +424,31 @@ func TestModelActivationRejectsMissingRemoteAndStaleSelections(t *testing.T) {
 }
 
 func TestScopedModelRestartVerifiesOwnershipAndProcess(t *testing.T) {
-	for _, mode := range []string{"valid", "fallback", "missing", "badPID", "otherPID", "wrongDirectory", "wrongOwner", "wrongCommand", "signalFailure"} {
+	for _, mode := range []string{"valid", "framework", "fallback", "missing", "badPID", "otherPID", "wrongDirectory", "wrongOwner", "wrongCommand", "wrongPrefix", "invalidIdentity", "probeFailure", "wrongModule", "signalFailure"} {
 		t.Run(mode, func(t *testing.T) {
 			f := libraryFixture(t)
 			signals := 0
 			f.s.models.inspect = func(_ context.Context, name string, args ...string) ([]byte, error) {
+				executable := filepath.Join(f.s.root, "venv/bin/python")
+				if mode == "framework" {
+					executable = "/opt/homebrew/Frameworks/Python.app/Contents/MacOS/Python"
+				}
+				if name == filepath.Join(f.s.root, "venv/bin/python") {
+					if len(args) != 2 || args[0] != "-c" || args[1] != modelPythonIdentity {
+						t.Fatal("unexpected Python identity command")
+					}
+					if mode == "probeFailure" {
+						return nil, errors.New("unavailable")
+					}
+					if mode == "invalidIdentity" {
+						return []byte("invalid"), nil
+					}
+					prefix := filepath.Join(f.s.root, "venv")
+					if mode == "wrongPrefix" {
+						prefix = "/other/venv"
+					}
+					return json.Marshal(map[string]string{"prefix": prefix, "executable": executable})
+				}
 				if name == "/bin/launchctl" {
 					if mode == "missing" || mode == "fallback" && strings.HasPrefix(args[1], "system/") {
 						return nil, errors.New("unavailable")
@@ -454,7 +474,10 @@ func TestScopedModelRestartVerifiesOwnershipAndProcess(t *testing.T) {
 				if mode == "wrongCommand" {
 					return []byte("unrelated-process"), nil
 				}
-				return []byte(filepath.Join(f.s.root, "venv/bin/python") + " -m uvicorn server:app --port 8000"), nil
+				if mode == "wrongModule" {
+					return []byte(executable + " -m uvicorn server:application"), nil
+				}
+				return []byte(executable + " -m uvicorn server:app --port 8000"), nil
 			}
 			f.s.models.terminate = func(pid int) error {
 				signals++
@@ -467,7 +490,7 @@ func TestScopedModelRestartVerifiesOwnershipAndProcess(t *testing.T) {
 				return nil
 			}
 			err := f.s.restartModelCore(context.Background(), 100)
-			valid := mode == "valid" || mode == "fallback"
+			valid := mode == "valid" || mode == "fallback" || mode == "framework"
 			if valid && (err != nil || signals != 1) || !valid && err == nil {
 				t.Fatal("incorrect guarded restart result", err, signals)
 			}

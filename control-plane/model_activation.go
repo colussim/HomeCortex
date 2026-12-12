@@ -9,6 +9,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -17,6 +18,8 @@ import (
 	"strings"
 	"time"
 )
+
+const modelPythonIdentity = "import json, os, subprocess, sys\nprint(json.dumps({'prefix': sys.prefix, 'executable': subprocess.check_output(['/bin/ps', '-p', str(os.getpid()), '-o', 'comm='], text=True).strip()}))"
 
 func (s *server) restartModelCore(ctx context.Context, expectedPID int) error {
 	if !s.models.activationSupported {
@@ -49,7 +52,21 @@ func (s *server) restartModelCore(ctx context.Context, expectedPID int) error {
 			return errors.New("model_core_identity_invalid")
 		}
 		command, err := s.models.inspect(ctx, "/bin/ps", "-p", strconv.Itoa(pid), "-o", "command=")
-		if err != nil || !strings.Contains(string(command), " -m uvicorn server:app") || !strings.HasPrefix(strings.TrimSpace(string(command)), filepath.Join(s.root, "venv")+string(filepath.Separator)) {
+		if err != nil {
+			return errors.New("model_core_identity_invalid")
+		}
+		// Framework Python exposes its application executable instead of the venv path.
+		identity, err := s.models.inspect(ctx, filepath.Join(s.root, "venv/bin/python"), "-c", modelPythonIdentity)
+		var python struct {
+			Prefix     string `json:"prefix"`
+			Executable string `json:"executable"`
+		}
+		if err != nil || len(identity) > 4096 || json.Unmarshal(identity, &python) != nil || python.Prefix != filepath.Join(s.root, "venv") || !filepath.IsAbs(python.Executable) || strings.ContainsAny(python.Executable, "\r\n") {
+			return errors.New("model_core_identity_invalid")
+		}
+		expectedCommand := python.Executable + " -m uvicorn server:app"
+		actualCommand := strings.TrimSpace(string(command))
+		if actualCommand != expectedCommand && !strings.HasPrefix(actualCommand, expectedCommand+" ") {
 			return errors.New("model_core_identity_invalid")
 		}
 		if err := s.models.terminate(pid); err != nil {
