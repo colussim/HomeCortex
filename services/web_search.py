@@ -156,8 +156,6 @@ def _html_sources(body: bytes) -> list[SearchSource]:
         if source["excerpt"] and source["url"] not in seen:
             seen.add(source["url"])
             sources.append(source)
-        if len(sources) == 3:
-            break
     return sources
 
 
@@ -170,12 +168,14 @@ def _detail_query(query: str, sources: list[SearchSource]) -> str:
         return ""
     words = re.findall(r"\w+", query)
     query_words = {word.casefold() for word in words}
-    for source in sources:
-        host = (urlsplit(source["url"]).hostname or "").removeprefix("www.")
-        if host.split(".")[-2] in query_words:
-            product = " ".join(word for word in words if word.casefold() not in noise)
-            return ("site:" + host + " " + product + " " + terms)[:MAX_QUERY]
-    return ""
+    hosts = [(urlsplit(source["url"]).hostname or "").removeprefix("www.") for source in sources]
+    hosts = [host for host in hosts if host.split(".")[-2] in query_words]
+    if not hosts:
+        return ""
+    country = resources.get("ddg_locale", "en-us").rsplit("-", 1)[-1]
+    host = max(hosts, key=lambda value: (value.endswith("." + country), -value.count(".")))
+    product = " ".join(word for word in words if word.casefold() not in noise)
+    return ("site:" + host + " " + product + " " + terms)[:MAX_QUERY]
 
 
 def run(query: str) -> SearchResult:
@@ -191,15 +191,16 @@ def run(query: str) -> SearchResult:
             return {"status": "found", "answer": answer, "sources": sources, "message": ""}
         locale = _LANG._d.get("ddg_locale", "en-us") if _LANG is not None else "en-us"
         body = _download(SEARCH_URL, {"q": query, "kl": locale}, deadline)
-        result["sources"] = _html_sources(body)
-        refined = _detail_query(query, result["sources"])
+        candidates = _html_sources(body)
+        result["sources"] = candidates[:3]
+        refined = _detail_query(query, candidates)
         if refined:
             try:
                 extra = _html_sources(_download(SEARCH_URL, {"q": refined, "kl": locale}, deadline))
                 host = refined.split()[0].removeprefix("site:")
                 extra = [source for source in extra if (urlsplit(source["url"]).hostname or "").removeprefix("www.") == host]
                 if extra:
-                    result["sources"] = extra
+                    result["sources"] = extra[:3]
             except (requests.RequestException, OSError, ValueError, TypeError, KeyError) as error:
                 logging.getLogger(__name__).warning("Search refinement unavailable", extra={"error_type": type(error).__name__})
         if result["sources"]:

@@ -17,6 +17,13 @@ from services import web_search as search
 
 
 class WebSearchTests(unittest.TestCase):
+    def test_detail_query_respects_the_configured_search_locale_and_primary_host(self):
+        resources = yaml.safe_load((Path(__file__).parents[1] / 'config/lang/fr.yaml').read_text())
+        sources = [{'title': '', 'url': url, 'excerpt': ''} for url in ('https://www.example.ch/car', 'https://partner.example.fr/car', 'https://www.example.fr/car')]
+        with patch.object(search, '_LANG', SimpleNamespace(_d=resources)):
+            query = search._detail_query('Quelles sont les temps de charges de la batterie de Example E ?', sources)
+        self.assertEqual(query, 'site:example.fr Example E recharge 10-80 0-100')
+
     def test_charging_lookup_refines_a_named_source_and_retains_initial_evidence_on_failure(self):
         original = b'<a class="result__a" href="https://www.example.org/car">Example</a><a class="result__snippet" href="https://www.example.org/car">Discover the Example E.</a>'
         detailed = b'<a class="result__a" href="https://www.example.org/car">Example</a><a class="result__snippet" href="https://www.example.org/car">Charging takes 30 minutes from 10 to 80 percent.</a><a class="result__a" href="https://other.org/car">Other</a><a class="result__snippet" href="https://other.org/car">An unrelated result.</a>'
