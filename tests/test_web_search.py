@@ -17,6 +17,17 @@ from services import web_search as search
 
 
 class WebSearchTests(unittest.TestCase):
+    def test_invalid_instant_response_does_not_hide_available_html_evidence(self):
+        page = b'<a class="result__a" href="https://example.org/product">Product</a><a class="result__snippet" href="https://example.org/product">Synthetic charging specifications.</a>'
+        for invalid in (b'', b'<html>Unavailable</html>', b'[]'):
+            with self.subTest(invalid=invalid), patch.object(search, '_download', side_effect=[invalid, page]) as download:
+                result = search.run('Synthetic product specifications')
+            self.assertEqual(result['status'], 'found')
+            self.assertEqual(result['sources'][0]['url'], 'https://example.org/product')
+            self.assertEqual(download.call_count, 2)
+            self.assertEqual(download.call_args.args[0], search.SEARCH_URL)
+            self.assertEqual(download.call_args_list[0].args[2], download.call_args.args[2])
+
     def test_detail_query_respects_the_configured_search_locale_and_primary_host(self):
         resources = yaml.safe_load((Path(__file__).parents[1] / 'config/lang/fr.yaml').read_text())
         sources = [{'title': '', 'url': url, 'excerpt': ''} for url in ('https://www.example.ch/car', 'https://partner.example.fr/car', 'https://www.example.fr/car')]

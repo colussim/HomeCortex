@@ -186,7 +186,11 @@ def run(query: str) -> SearchResult:
     result: SearchResult = {"status": "not_found", "answer": "", "sources": [], "message": ""}
     try:
         body = _download(DDGO_URL, {"q": query, "format": "json", "no_html": "1", "skip_disambig": "1", "no_redirect": "1"}, deadline)
-        answer, sources = _instant(json.loads(body))
+        try:
+            answer, sources = _instant(json.loads(body))
+        except (json.JSONDecodeError, TypeError) as error:
+            logging.getLogger(__name__).warning("Instant search response invalid", extra={"error_type": type(error).__name__})
+            answer, sources = "", []
         if answer:
             return {"status": "found", "answer": answer, "sources": sources, "message": ""}
         locale = _LANG._d.get("ddg_locale", "en-us") if _LANG is not None else "en-us"

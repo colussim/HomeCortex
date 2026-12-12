@@ -97,6 +97,15 @@ The supplied templates contain anonymous owner and family placeholders that the
 model can repeat literally. Keep personal details outside the published source.
 Prompt and inference configuration changes take effect after a core restart.
 
+Technical charging specification requests select the existing web search path,
+including conversational requests such as asking for battery characteristics.
+The routing vocabulary lives in the English and French resources. Product
+variants remain in the original query. Questions about private battery state or
+charging history retain their normal routing rather than a public lookup.
+Search evidence and source links remain distinct from connected vehicle data.
+An invalid optional instant answer falls through to HTML evidence under the
+same deadline. Provider failures still produce an explicit unavailable result.
+
 The Home Assistant health observer uses `ha.ca_bundle` from the runtime
 `config/kira.yaml`, matching the Python client trust configuration. Relative CA
 paths resolve from the runtime root. An empty or omitted value uses system trust.

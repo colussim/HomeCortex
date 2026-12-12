@@ -457,7 +457,11 @@ search_not_found:     "I could not find any information about {query}."
 search_unavailable:   "Internet search is temporarily unavailable. Please try again shortly."
 search_sources:       "Sources: {sources}"
 search_excerpt:       "Excerpt from {source}: {excerpt}"
-search_question_prefixes: ["what", "which", "how", "tell me", "can you tell me"]
+search_question_prefixes: ["what", "which", "how", "tell me", "can you tell me", "can you give me", "can you provide", "could you give me", "give me"]
+search_private_state_phrases: ["battery level", "state of charge", "remaining charge", "remaining capacity", "remaining battery capacity", "remaining battery charge", "charging history", "battery percentage"]
+search_required_patterns:
+  - '\b(?:specification\w*|specs|characteristic\w*|capacity|power)\b.*\b(?:charg\w*|recharg\w*|batter\w*)\b'
+  - '\b(?:charg\w*|recharg\w*|batter\w*)\b.*\b(?:specification\w*|specs|characteristic\w*|capacity|power)\b'
 search_detail_phrases: ["charging time", "time to charge"]
 search_detail_terms: "charging 10-80 0-100"
 search_detail_noise: ["what", "which", "are", "is", "the", "a", "an", "of", "for", "how", "long", "it", "take", "takes", "to", "charge", "charging", "time", "times", "battery"]

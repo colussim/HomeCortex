@@ -576,7 +576,11 @@ search_not_found:     "Je n'ai pas trouvé d'information sur {query}."
 search_unavailable:   "La recherche Internet est momentanément indisponible. Réessaie dans un instant."
 search_sources:       "Sources : {sources}"
 search_excerpt:       "Extrait de {source} : {excerpt}"
-search_question_prefixes: ["quel", "quelle", "quels", "quelles", "combien", "dis moi", "peux tu me dire"]
+search_question_prefixes: ["quel", "quelle", "quels", "quelles", "combien", "dis moi", "peux tu me dire", "peux tu me donner", "pourrais tu me donner", "donne moi"]
+search_private_state_phrases: ["niveau de charge", "état de charge", "etat de charge", "charge restante", "capacité restante", "capacite restante", "historique de charge", "pourcentage de charge"]
+search_required_patterns:
+  - '\b(?:caract[ée]ri\w*|sp[ée]cifi\w*|fiche technique|capacit[ée]s?|puissance)\b.*\b(?:charg\w*|recharg\w*|batteri\w*)\b'
+  - '\b(?:charg\w*|recharg\w*|batteri\w*)\b.*\b(?:caract[ée]ri\w*|sp[ée]cifi\w*|capacit[ée]s?|puissance)\b'
 search_detail_phrases: ["temps de charge", "temps de recharge", "durée de charge", "durée de recharge", "duree de charge", "duree de recharge"]
 search_detail_terms: "recharge 10-80 0-100"
 search_detail_noise: ["quel", "quels", "quelle", "quelles", "sont", "est", "les", "le", "la", "de", "du", "des", "l", "d", "temps", "recharge", "charge", "charges", "durée", "duree", "batterie", "pour", "une", "un"]

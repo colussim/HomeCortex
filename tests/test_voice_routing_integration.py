@@ -88,6 +88,22 @@ def load_server():
 
 
 class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_informal_charging_specs_use_search_and_preserve_model_variant(self):
+        question = 'Peux tu me donner les caractérisées de charge batteriee de la Mini Cooper Aceman SE'
+        result = {'status': 'found', 'answer': 'Synthetic sourced specifications', 'sources': [], 'message': ''}
+        service = Mock(return_value=result)
+        self.server.SERVICES_DYNAMIQUES['web_search'] = service
+        with patch.object(self.server, '_chat_llm') as model:
+            for path in ('/chat', '/transcribe'):
+                response = await self.post_turn(path, question)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()['reply'], result['answer'])
+                self.assertEqual(response.json()['ha_ack'], 'no_action')
+        self.assertEqual(service.call_count, 2)
+        service.assert_called_with(query=question)
+        model.assert_not_called()
+        self.server.ask_home_assistant.assert_not_called()
+
     async def test_text_profile_reaches_model_without_leaking_into_voice(self):
         profiles = []
 
