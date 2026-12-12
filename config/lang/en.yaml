@@ -458,6 +458,9 @@ search_unavailable:   "Internet search is temporarily unavailable. Please try ag
 search_sources:       "Sources: {sources}"
 search_excerpt:       "Excerpt from {source}: {excerpt}"
 search_question_prefixes: ["what", "which", "how", "tell me", "can you tell me"]
+search_detail_phrases: ["charging time", "time to charge"]
+search_detail_terms: "charging 10-80 0-100"
+search_detail_noise: ["what", "which", "are", "is", "the", "a", "an", "of", "for", "how", "long", "it", "take", "takes", "to", "charge", "charging", "time", "times", "battery"]
 search_required_topics: ["charging time", "charging times", "time to charge", "technical specifications"]
 search_reformulation: >-
   You are Kira. Answer in English in at most two short sentences, using only the

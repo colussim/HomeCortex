@@ -17,6 +17,28 @@ from services import web_search as search
 
 
 class WebSearchTests(unittest.TestCase):
+    def test_charging_lookup_refines_a_named_source_and_retains_initial_evidence_on_failure(self):
+        original = b'<a class="result__a" href="https://www.example.org/car">Example</a><a class="result__snippet" href="https://www.example.org/car">Discover the Example E.</a>'
+        detailed = b'<a class="result__a" href="https://www.example.org/car">Example</a><a class="result__snippet" href="https://www.example.org/car">Charging takes 30 minutes from 10 to 80 percent.</a><a class="result__a" href="https://other.org/car">Other</a><a class="result__snippet" href="https://other.org/car">An unrelated result.</a>'
+        with patch.object(search, '_download', side_effect=[b'{}', original, detailed]) as download:
+            result = search.run('What are the charging times of the Example E battery?')
+        self.assertEqual(result['status'], 'found')
+        self.assertIn('30 minutes', result['sources'][0]['excerpt'])
+        self.assertEqual(len(result['sources']), 1)
+        self.assertEqual(download.call_args.args[1]['q'], 'site:example.org Example E charging 10-80 0-100')
+        for final in (requests.Timeout('private detail'), b'<html></html>'):
+            with patch.object(search, '_download', side_effect=[b'{}', original, final]):
+                if isinstance(final, Exception):
+                    with self.assertLogs(search.__name__, level='WARNING') as captured:
+                        result = search.run('What are the charging times of Example E?')
+                    self.assertNotIn('private detail', str(captured.output))
+                else:
+                    result = search.run('What are the charging times of Example E?')
+            self.assertEqual(result['sources'][0]['excerpt'], 'Discover the Example E.')
+        self.assertEqual(search._detail_query('What are the charging times of Other?', [{'title': '', 'url': 'https://example.org/', 'excerpt': ''}]), '')
+        with patch.object(search, '_LANG', None):
+            self.assertEqual(search._detail_query('Synthetic', []), '')
+
     def setUp(self):
         resources = yaml.safe_load((Path(__file__).parents[1] / 'config/lang/en.yaml').read_text())
         self.language = patch.object(search, '_LANG', SimpleNamespace(_d=resources))
@@ -46,7 +68,7 @@ class WebSearchTests(unittest.TestCase):
         <a class="result__a" href="https://example.org/charging">Duplicate</a>
         <a class="result__snippet" href="https://example.org/charging">Duplicate excerpt</a>'''
         with patch.object(search, '_download', side_effect=[b'{}', page.encode()]) as download:
-            result = search.run('Example battery charging time')
+            result = search.run('Example battery information')
         self.assertEqual(result['status'], 'found')
         self.assertEqual(result['answer'], '')
         self.assertEqual(result['sources'], [{'title': 'Battery & charging', 'url': 'https://example.org/charging', 'excerpt': 'The example E takes 4 hours at 11 kW.'}])

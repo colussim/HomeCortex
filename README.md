@@ -85,6 +85,7 @@ their HTTPS citations. Search result pages are not downloaded.
 Configured charging time and technical specification questions require the
 enabled search tool before a model can answer from memory.
 If the model produces no summary, Kira returns a short attributed search excerpt.
+Charging questions can use one focused source search within the same deadline.
 
 The optional `tts.playback_lead_in_ms` setting adds up to 500 milliseconds of
 silence before generated speech, preserving the original samples and sample

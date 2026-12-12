@@ -5,6 +5,7 @@
 
 import ipaddress
 import json
+import logging
 import re
 import time
 from html.parser import HTMLParser
@@ -142,6 +143,41 @@ def _instant(data: object) -> tuple[str, list[SearchSource]]:
     return "", []
 
 
+def _html_sources(body: bytes) -> list[SearchSource]:
+    sources: list[SearchSource] = []
+    text = body.decode("utf-8")
+    if "challenge-form" in text or "anomaly.js" in text:
+        raise ValueError("Search provider requires interactive verification")
+    parser = _ResultsParser()
+    parser.feed(text)
+    seen = set()
+    for source in parser.results:
+        source = {"title": _clean(source["title"], 160), "url": source["url"], "excerpt": _clean(source["excerpt"])}
+        if source["excerpt"] and source["url"] not in seen:
+            seen.add(source["url"])
+            sources.append(source)
+        if len(sources) == 3:
+            break
+    return sources
+
+
+def _detail_query(query: str, sources: list[SearchSource]) -> str:
+    resources = _LANG._d if _LANG is not None else {}
+    phrases = resources.get("search_detail_phrases", [])
+    terms = resources.get("search_detail_terms", "")
+    noise = resources.get("search_detail_noise", [])
+    if not any(phrase in query.casefold() for phrase in phrases) or not terms:
+        return ""
+    words = re.findall(r"\w+", query)
+    query_words = {word.casefold() for word in words}
+    for source in sources:
+        host = (urlsplit(source["url"]).hostname or "").removeprefix("www.")
+        if host.split(".")[-2] in query_words:
+            product = " ".join(word for word in words if word.casefold() not in noise)
+            return ("site:" + host + " " + product + " " + terms)[:MAX_QUERY]
+    return ""
+
+
 def run(query: str) -> SearchResult:
     if (not isinstance(query, str) or not query.strip() or len(query) > MAX_QUERY
             or any(ord(char) < 32 for char in query)):
@@ -155,19 +191,17 @@ def run(query: str) -> SearchResult:
             return {"status": "found", "answer": answer, "sources": sources, "message": ""}
         locale = _LANG._d.get("ddg_locale", "en-us") if _LANG is not None else "en-us"
         body = _download(SEARCH_URL, {"q": query, "kl": locale}, deadline)
-        text = body.decode("utf-8")
-        if "challenge-form" in text or "anomaly.js" in text:
-            raise ValueError("Search provider requires interactive verification")
-        parser = _ResultsParser()
-        parser.feed(text)
-        seen = set()
-        for source in parser.results:
-            source = {"title": _clean(source["title"], 160), "url": source["url"], "excerpt": _clean(source["excerpt"])}
-            if source["excerpt"] and source["url"] not in seen:
-                seen.add(source["url"])
-                result["sources"].append(source)
-            if len(result["sources"]) == 3:
-                break
+        result["sources"] = _html_sources(body)
+        refined = _detail_query(query, result["sources"])
+        if refined:
+            try:
+                extra = _html_sources(_download(SEARCH_URL, {"q": refined, "kl": locale}, deadline))
+                host = refined.split()[0].removeprefix("site:")
+                extra = [source for source in extra if (urlsplit(source["url"]).hostname or "").removeprefix("www.") == host]
+                if extra:
+                    result["sources"] = extra
+            except (requests.RequestException, OSError, ValueError, TypeError, KeyError) as error:
+                logging.getLogger(__name__).warning("Search refinement unavailable", extra={"error_type": type(error).__name__})
         if result["sources"]:
             result["status"] = "found"
             return result

@@ -577,6 +577,9 @@ search_unavailable:   "La recherche Internet est momentanément indisponible. R�
 search_sources:       "Sources : {sources}"
 search_excerpt:       "Extrait de {source} : {excerpt}"
 search_question_prefixes: ["quel", "quelle", "quels", "quelles", "combien", "dis moi", "peux tu me dire"]
+search_detail_phrases: ["temps de charge", "temps de recharge", "durée de charge", "durée de recharge", "duree de charge", "duree de recharge"]
+search_detail_terms: "recharge 10-80 0-100"
+search_detail_noise: ["quel", "quels", "quelle", "quelles", "sont", "est", "les", "le", "la", "de", "du", "des", "l", "d", "temps", "recharge", "charge", "charges", "durée", "duree", "batterie", "pour", "une", "un"]
 search_required_topics:
   - temps de charge
   - temps de charges
