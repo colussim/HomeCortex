@@ -27,6 +27,16 @@ class QuickRepliesTests(unittest.TestCase):
     def test_absent_resources_keep_legacy_routing(self):
         self.assertIsNone(QuickReplies({}, []).match("Merci"))
 
+    def test_identity_answers_describe_the_assistant(self):
+        for language, expected in (
+            ("fr", "Je suis Kira, ton assistante pour la maison."),
+            ("en", "I'm Kira, your home assistant."),
+        ):
+            with self.subTest(language=language):
+                path = Path(__file__).parents[1] / "config/lang" / f"{language}.yaml"
+                quick = QuickReplies(yaml.safe_load(path.read_text()), ["Kira"])
+                self.assertEqual(quick.replies["identity"], expected)
+
     def test_continuation_configuration_is_explicit_and_typed(self):
         from services.config_loader import KiraConfig
 

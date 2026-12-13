@@ -1,0 +1,55 @@
+{
+  "baseline_version": "0.3.3",
+  "candidate_version": "0.3.4",
+  "patch_sha256": "5089cfc96522a85cb4f8412d8736729bf956916ab9b63eed94e1c936de778da0",
+  "files": [
+    {
+      "path": "firmware/CMakeLists.txt",
+      "before_sha256": "242a88fe1d32da38dc5cbe50cf9333c268d97f56674a4848abc97c3995d9ece6",
+      "after_sha256": "5c1bfe3530bd86f06c91ad99b606c321aac04bf38d543bfaf15e6ef52053e029"
+    },
+    {
+      "path": "firmware/components/kira_voice/CMakeLists.txt",
+      "before_sha256": "3e159b82a02a62f79855feb6cef64f1b60a0aed13c5d14993f29972f0259419a",
+      "after_sha256": "0635c897fce2446840b55db2ef940defea01ed8f48c5835757d6354ef110e4a8"
+    },
+    {
+      "path": "firmware/components/kira_voice/kira_voice.c",
+      "before_sha256": "f98a276798daf874bf0c52b83e63f31fb294260c08ba05ff7dff90e6a8a42dd2",
+      "after_sha256": "12d9637f3d804fada6533c13c7df506b9c82971a0b978934ef186738328384d8"
+    },
+    {
+      "path": "firmware/components/kira_backend/include/kira_backend.h",
+      "before_sha256": "40a6bfa8f77a7113e06855658858be883f8899fb6b67780bb6ca6b109a91b64d",
+      "after_sha256": "d2b5f8df8cadb205f147bd274b415207ea68cbbd4e71cedfa84a364861a30b1c"
+    },
+    {
+      "path": "firmware/components/kira_backend/kira_backend.c",
+      "before_sha256": "a33abfac22509f0a46ebf96da05566533f26b8950d35399d5b5c4ef45765eb14",
+      "after_sha256": "880ef5454b9cf9451b9a4a62c9c0ee53304091875067548ba0c7fcafc3fcabc6"
+    },
+    {
+      "path": "firmware/tests/backend_test.c",
+      "before_sha256": "318e024925fdd6a8b78163fc3c6a3221993cc9f50081d42a20494488525f422d",
+      "after_sha256": "4bd6d8a32acb2aef5485caf36128226efe53408f3c39761e8e7da0f87c3fb8e7"
+    },
+    {
+      "path": "firmware/tests/voice_shutdown_test.c",
+      "before_sha256": "56867679a06dc9028ab8b3bdf84bb871bf5aed73b2499f6d2ccf2d1bd048b4a7",
+      "after_sha256": "e890ab3d6d94934e328353f5779279155241af90c9aebce035f54fa04bc96fe0"
+    },
+    {
+      "path": "firmware/components/kira_voice/audio/identity_fr.wav",
+      "before_sha256": null,
+      "after_sha256": "95cf27d8521476f7a816003cabca922aa4abb5edf049862990966627ed24b59e",
+      "archive_path": "satellite/tab5/audio/identity_fr.wav"
+    }
+  ],
+  "audio_provenance": {
+    "source_kind": "Previously generated public text synthetic fixture",
+    "source_sha256": "86cfd206df2f061c6b4b91bcf6c65e0bf042a5c0be90f395a6b0ba87fd42b9ad",
+    "source_intended_text": "Je suis Kira, ton assistante pour la maison.",
+    "transformation": "ffmpeg aresample=16000,adelay=250,apad=pad_dur=0.15, PCM s16le WAV, no metadata, bitexact flags",
+    "household_recording": false
+  }
+}

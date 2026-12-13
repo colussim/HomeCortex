@@ -1061,7 +1061,7 @@ def _quick_reply_response(user_text: str, satellite: dict) -> dict | None:
     response = _make_response(user_text, satellite["room"], reply, "no_action", "SPEECH", False)
     response["end_conversation"] = kind == "thanks"
     if kind == "identity" and LANG.language == "fr" and reply == quick.replies[kind]:
-        response["local_reply"] = "introduction"
+        response["local_reply"] = "identity"
     return response
 
 

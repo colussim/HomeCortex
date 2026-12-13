@@ -1,5 +1,40 @@
 # TAB5 firmware integration
 
+## Dedicated identity answer in 0.3.4
+
+The [dedicated identity correction](patches/0008-use-dedicated-identity-answer.patch)
+targets the exact 0.3.3 files in the
+[identity answer manifest](identity-answer-source-manifest.json). It replaces the
+greeting content after the operator rejected the repeated help question as an
+answer to an identity request. Other voice changes remain outside this correction.
+
+HomeCortex now sends `local_reply: identity` for the fixed French identity answer.
+TAB5 0.3.4 recognizes this cue only for successful `SPEECH` responses with
+`no_action` and a French device interface. It plays a dedicated synthetic
+identity recording through the existing 16 kHz WAV path, with the same bounded
+leading and trailing silence. The answer identifies Kira as the home assistant.
+It does not repeat the wake acknowledgement or ask the help question.
+
+Older firmware treats the new cue as unknown and synthesizes the ordinary reply.
+Version 0.3.4 similarly treats the legacy `introduction` cue as unknown and retains
+synthesis. Invalid cue types still fail validation. Cancellation, failure handling
+and explicit session closure are preserved. Automatic continuation stays disabled.
+
+Verify the baseline hashes, apply the zero context patch and copy
+[the dedicated WAV](audio/identity_fr.wav) to the native path recorded in the
+manifest. Verify every candidate hash before building. The WAV is part of the
+signed application and does not replace shared resources. Retain the previous
+application and qualify both the server reply and device version after installation.
+
+```mermaid
+flowchart LR
+  Request[Identity request] --> Reply[Fixed localized identity answer]
+  Reply --> Cue[Authenticated identity cue]
+  Cue --> WAV[Dedicated application embedded 16 kHz WAV]
+  WAV --> End[Explicit session closure]
+  Unknown[Unknown cue or another language] --> Synthesis[Ordinary reply synthesis]
+```
+
 ## Framed identity audio in 0.3.3
 
 The [playback correction](patches/0007-use-framed-identity-audio.patch) targets

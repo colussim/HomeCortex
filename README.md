@@ -211,12 +211,12 @@ the English and French resources. They bypass the language model and speaker
 inference. Clock replies use the current server time on every request. Compound
 requests retain their normal routing. Thanks replies explicitly close the voice
 session. The existing speech cache can reuse fixed replies in the selected voice.
-With TAB5 0.3.3, a French identity answer selects a prerecorded 16 kHz WAV inside
-the signed application. It preserves the complete original introduction with
+With TAB5 0.3.4, the `identity` local cue selects a dedicated 16 kHz WAV inside
+the signed application. Its fixed answer identifies Kira as the home assistant
+without repeating the wake help question. It retains the WAV playback path with
 250 milliseconds of leading silence and 150 milliseconds of trailing silence.
-It uses the WAV playback path and bypasses dynamic synthesis. Other languages
-and personalized replies retain speech synthesis. This replaces the 0.3.2
-identity path after an unsuccessful physical acceptance test.
+Other languages, personalized replies and older clients retain speech synthesis.
+The previous `introduction` cue belongs to the earlier greeting implementation.
 TAB5 firmware 0.2.38 supports an eight second speech onset window after a spoken
 answer, with a maximum of twelve turns per wake. Automatic continuation is
 disabled by default following a physical report of repeated speech and distorted

@@ -1,0 +1,78 @@
+--- a/firmware/CMakeLists.txt
++++ b/firmware/CMakeLists.txt
+@@ -3 +3 @@
+-set(PROJECT_VER "0.3.3")
++set(PROJECT_VER "0.3.4")
+--- a/firmware/components/kira_voice/CMakeLists.txt
++++ b/firmware/components/kira_voice/CMakeLists.txt
+@@ -4 +4 @@
+-    EMBED_FILES "audio/thinking_fr.wav" "audio/thinking_en.wav" "audio/introduction_fr.wav")
++    EMBED_FILES "audio/thinking_fr.wav" "audio/thinking_en.wav" "audio/identity_fr.wav")
+--- a/firmware/components/kira_voice/kira_voice.c
++++ b/firmware/components/kira_voice/kira_voice.c
+@@ -19,2 +19,2 @@
+-extern const uint8_t introduction_fr_start[] __asm__("_binary_introduction_fr_wav_start");
+-extern const uint8_t introduction_fr_end[] __asm__("_binary_introduction_fr_wav_end");
++extern const uint8_t identity_fr_start[] __asm__("_binary_identity_fr_wav_start");
++extern const uint8_t identity_fr_end[] __asm__("_binary_identity_fr_wav_end");
+@@ -115 +115 @@
+-        if (reply.local_introduction && config.ui_language == KIRA_LANGUAGE_FRENCH)
++        if (reply.local_identity && config.ui_language == KIRA_LANGUAGE_FRENCH)
+@@ -119,2 +119,2 @@
+-            error = kira_audio_play_wav(introduction_fr_start,
+-                (size_t)(introduction_fr_end - introduction_fr_start), cancelled);
++            error = kira_audio_play_wav(identity_fr_start,
++                (size_t)(identity_fr_end - identity_fr_start), cancelled);
+--- a/firmware/components/kira_backend/include/kira_backend.h
++++ b/firmware/components/kira_backend/include/kira_backend.h
+@@ -14 +14 @@
+-    bool local_introduction;
++    bool local_identity;
+--- a/firmware/components/kira_backend/kira_backend.c
++++ b/firmware/components/kira_backend/kira_backend.c
+@@ -241,2 +241,2 @@
+-        reply->local_introduction = cJSON_IsString(local_reply)
+-            && !strcmp(local_reply->valuestring, "introduction")
++        reply->local_identity = cJSON_IsString(local_reply)
++            && !strcmp(local_reply->valuestring, "identity")
+--- a/firmware/tests/backend_test.c
++++ b/firmware/tests/backend_test.c
+@@ -164,0 +165,6 @@
++    response("{\"status\":\"success\",\"reply\":\"Synthetic\",\"category\":\"SPEECH\",\"ha_ack\":\"no_action\",\"local_reply\":\"identity\"}");
++    assert(kira_backend_transcribe(&config, input, sizeof(input), &reply, cancelled) == ESP_OK);
++    assert(reply.local_identity);
++    response("{\"status\":\"success\",\"reply\":\"Synthetic\",\"category\":\"SPEECH\",\"ha_ack\":\"no_action\",\"local_reply\":\"future_cue\"}");
++    assert(kira_backend_transcribe(&config, input, sizeof(input), &reply, cancelled) == ESP_OK);
++    assert(!reply.local_identity);
+@@ -167,10 +173,7 @@
+-    assert(reply.local_introduction);
+-    response("{\"status\":\"success\",\"reply\":\"Synthetic\",\"category\":\"SPEECH\",\"ha_ack\":\"no_action\",\"local_reply\":\"future_cue\"}");
+-    assert(kira_backend_transcribe(&config, input, sizeof(input), &reply, cancelled) == ESP_OK);
+-    assert(!reply.local_introduction);
+-    response("{\"status\":\"success\",\"reply\":\"Synthetic\",\"category\":\"HA\",\"ha_ack\":\"no_action\",\"local_reply\":\"introduction\"}");
+-    assert(kira_backend_transcribe(&config, input, sizeof(input), &reply, cancelled) == ESP_OK);
+-    assert(!reply.local_introduction);
+-    response("{\"status\":\"success\",\"reply\":\"Synthetic\",\"local_reply\":\"introduction\"}");
+-    assert(kira_backend_transcribe(&config, input, sizeof(input), &reply, cancelled) == ESP_OK);
+-    assert(!reply.local_introduction);
++    assert(!reply.local_identity);
++    response("{\"status\":\"success\",\"reply\":\"Synthetic\",\"category\":\"HA\",\"ha_ack\":\"no_action\",\"local_reply\":\"identity\"}");
++    assert(kira_backend_transcribe(&config, input, sizeof(input), &reply, cancelled) == ESP_OK);
++    assert(!reply.local_identity);
++    response("{\"status\":\"success\",\"reply\":\"Synthetic\",\"local_reply\":\"identity\"}");
++    assert(kira_backend_transcribe(&config, input, sizeof(input), &reply, cancelled) == ESP_OK);
++    assert(!reply.local_identity);
+--- a/firmware/tests/voice_shutdown_test.c
++++ b/firmware/tests/voice_shutdown_test.c
+@@ -20 +20 @@
+-const uint8_t introduction_fr_start[] = { 3 };
++const uint8_t identity_fr_start[] = { 3 };
+@@ -23 +23 @@
+-__asm__(".globl _binary_introduction_fr_wav_end\n.set _binary_introduction_fr_wav_end, _binary_introduction_fr_wav_start+1");
++__asm__(".globl _binary_identity_fr_wav_end\n.set _binary_identity_fr_wav_end, _binary_identity_fr_wav_start+1");
+@@ -79 +79 @@
+-    if (wav == introduction_fr_start)
++    if (wav == identity_fr_start)
+@@ -252 +252 @@
+-    backend_reply.local_introduction = true;
++    backend_reply.local_identity = true;

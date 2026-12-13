@@ -40,7 +40,7 @@ quick_replies:
   address_prefixes: [hey, hi, hello, ok]
   identity:
     phrases: ["who are you", "what is your name", "what's your name", "tell me your name"]
-    reply: "Hello, I'm Kira. How can I help?"
+    reply: "I'm Kira, your home assistant."
   time:
     phrases: ["what time is it", "what's the time", "what is the time", "the time", "tell me the time", "give me the time", "can you tell me the time", "could you tell me the time", "what time is it please"]
   thanks:

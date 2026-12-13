@@ -145,7 +145,7 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(body["end_conversation"], kind == "thanks")
                             self.assertFalse(body["expect_reply"])
                             self.assertEqual(body["ha_ack"], "no_action")
-                            self.assertEqual(body.get("local_reply"), "introduction" if language == "fr" and kind == "identity" else None)
+                            self.assertEqual(body.get("local_reply"), "identity" if language == "fr" and kind == "identity" else None)
                             self.assertNotIn("X-Kira-Progress", response.headers)
                             if kind != "time":
                                 self.assertEqual(body["reply"], self.server.LANG._d["quick_replies"][kind]["reply"])

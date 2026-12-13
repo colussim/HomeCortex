@@ -65,7 +65,7 @@ quick_replies:
   address_prefixes: [hey, hé, salut, bonjour, ok]
   identity:
     phrases: ["qui es-tu", "qui est tu", "qui es tu", "tu es qui", "c'est qui toi", "comment tu t'appelles", "comment t'appelles-tu", "quel est ton nom"]
-    reply: "Bonjour, je suis Kira. Comment je peux t'aider ?"
+    reply: "Je suis Kira, ton assistante pour la maison."
   time:
     phrases: ["quelle heure est-il", "quelle heure il est", "il est quelle heure", "quelle est l'heure", "quelle heure", "l'heure", "donne-moi l'heure", "donne l'heure", "peux-tu me donner l'heure", "peux-tu me dire l'heure", "tu peux me donner l'heure", "tu peux me dire l'heure"]
   thanks:
