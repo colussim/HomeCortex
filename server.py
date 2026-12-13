@@ -1060,7 +1060,14 @@ def _quick_reply_response(user_text: str, satellite: dict) -> dict | None:
     return response
 
 
-def _process_audio(audio_data: bytes, satellite: dict):
+def _process_audio(audio_data: bytes, satellite: dict) -> dict:
+    response = _process_audio_turn(audio_data, satellite)
+    if response.get("status") == "success" and not KIRA.voice_followup_enabled:
+        response["end_conversation"] = True
+    return response
+
+
+def _process_audio_turn(audio_data: bytes, satellite: dict) -> dict:
     _src = "💬 Chat" if satellite.get("id") == -1 else "📍 Satellite"
     print(f"\n{_src} from : {satellite['room']} (id={satellite['id']})")
 

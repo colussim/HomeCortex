@@ -99,7 +99,7 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "en": [("Hey Kira, who are you?", "identity"),
                    ("What time is it?", "time"), ("Thank you Kira!", "thanks")],
         }
-        with patch.object(self.server, "speaker_backend", speaker), patch.object(self.server.KIRA, "_d", {"speaker": {"enabled": True}}):
+        with patch.object(self.server, "speaker_backend", speaker), patch.object(self.server.KIRA, "_d", {"speaker": {"enabled": True}, "conversation": {"followup_enabled": True}}):
             for language, questions in cases.items():
                 self.server.LANG = LangConfig(yaml.safe_load((root / "config/lang" / (language + ".yaml")).read_text()))
                 for path in ("/chat", "/transcribe"):
@@ -131,9 +131,29 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(first.json()["reply"], second.json()["reply"])
         self.server.memory.save_exchange.assert_called()
 
+    async def test_voice_continuation_requires_explicit_enablement(self):
+        from services.config_loader import KiraConfig
+
+        for enabled in (False, True):
+            self.server.KIRA = KiraConfig({"conversation": {"followup_enabled": enabled}})
+            for text in ("Qui es-tu ?", "Quelle heure est-il ?", "Explain a rainbow"):
+                self.server.llm.chat.return_value = {"content": "Synthetic answer"}
+                response = await self.post_turn("/transcribe", text)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json().get("end_conversation", False), not enabled)
+        self.server.KIRA = KiraConfig({})
+        response = await self.post_turn("/transcribe", "Merci")
+        self.assertTrue(response.json()["end_conversation"])
+
+    async def test_continuation_policy_preserves_ignored_noise(self):
+        self.server.stt.transcribe.return_value = None
+        response = await self.client.post("/transcribe", content=b"synthetic", headers={"X-Token": "synthetic_one"})
+        self.assertEqual(response.json(), {"status": "ignored", "reason": "noise"})
+
     async def test_thanks_with_a_request_keeps_the_normal_route(self):
         self.server.llm.chat.return_value = {"content": "Synthetic recipe"}
-        result = await self.post_turn("/transcribe", "Merci, donne-moi la recette pour six personnes")
+        with patch.object(self.server.KIRA, "_d", {"conversation": {"followup_enabled": True}}):
+            result = await self.post_turn("/transcribe", "Merci, donne-moi la recette pour six personnes")
         self.assertEqual(result.json()["reply"], "Synthetic recipe")
         self.assertNotIn("end_conversation", result.json())
         self.server.llm.chat.assert_called_once()

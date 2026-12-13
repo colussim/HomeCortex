@@ -100,6 +100,16 @@ class KiraConfig:
     def __init__(self, data: dict):
         self._d = data
 
+    @property
+    def voice_followup_enabled(self) -> bool:
+        conversation = self._d.get("conversation", {})
+        if not isinstance(conversation, dict):
+            raise TypeError("Conversation configuration must be a mapping")
+        enabled = conversation.get("followup_enabled", False)
+        if type(enabled) is not bool:
+            raise ValueError("Conversation followup enablement must be a boolean")
+        return enabled
+
     def _get(self, *keys, default=None):
         return _get(self._d, *keys, default=default)
 

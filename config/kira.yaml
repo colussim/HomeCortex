@@ -13,6 +13,9 @@
 # Available values: fr, en
 language: fr
 
+conversation:
+  followup_enabled: false
+
 # ── STT — Speech-to-Text ──────────────────────────────────────────────────────
 stt:
   backend: mlx_whisper          # mlx_whisper | faster_whisper | whisper_cpp

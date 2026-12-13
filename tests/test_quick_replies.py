@@ -27,6 +27,18 @@ class QuickRepliesTests(unittest.TestCase):
     def test_absent_resources_keep_legacy_routing(self):
         self.assertIsNone(QuickReplies({}, []).match("Merci"))
 
+    def test_continuation_configuration_is_explicit_and_typed(self):
+        from services.config_loader import KiraConfig
+
+        self.assertFalse(KiraConfig({}).voice_followup_enabled)
+        self.assertTrue(KiraConfig({"conversation": {"followup_enabled": True}}).voice_followup_enabled)
+        for value in ("false", 1, None, []):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                _ = KiraConfig({"conversation": {"followup_enabled": value}}).voice_followup_enabled
+        for value in (None, [], "invalid"):
+            with self.subTest(value=value), self.assertRaises(TypeError):
+                _ = KiraConfig({"conversation": value}).voice_followup_enabled
+
     def test_invalid_resources_fail_explicitly(self):
         for resources in (
             {"quick_replies": []},
