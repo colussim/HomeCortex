@@ -51,6 +51,11 @@
 @@ -250,0 +275,2 @@
 +    if (error == ESP_OK && !(cancelled && cancelled()))
 +        observe_response(generation);
+--- a/firmware/components/kira_connection/include/kira_connection.h
++++ b/firmware/components/kira_connection/include/kira_connection.h
+@@ -24 +24 @@
+-// Cached state only; no network I/O. AVAILABLE means a recent valid /health response.
++// Cached availability uses recent validated health or transcript responses.
 --- a/firmware/components/kira_connection/kira_connection.c
 +++ b/firmware/components/kira_connection/kira_connection.c
 @@ -94,0 +95,6 @@

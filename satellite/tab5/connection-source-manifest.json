@@ -1,7 +1,7 @@
 {
   "baseline_version": "0.3.5",
   "candidate_version": "0.3.6",
-  "patch_sha256": "a10bd81eaaee552c53688195c5685f32f9a4109ebe09da322f38de50322a002d",
+  "patch_sha256": "a34787cb4e3742a65ce1b38226c24325c43facef0bebb5fd10a85a7a78bc5e56",
   "files": [
     {
       "path": "firmware/CMakeLists.txt",
@@ -22,6 +22,11 @@
       "path": "firmware/components/kira_backend/kira_backend.c",
       "before_sha256": "880ef5454b9cf9451b9a4a62c9c0ee53304091875067548ba0c7fcafc3fcabc6",
       "after_sha256": "872a965108132788712d54d702d5ec9fcab653f688599b64b5d5a9e0d7d77d7d"
+    },
+    {
+      "path": "firmware/components/kira_connection/include/kira_connection.h",
+      "before_sha256": "269ab66581f14047d47b8206c2a7761649dcf541901c8d640255084c4651a75c",
+      "after_sha256": "69cf52682309f8cde300dc0cebfe7e92fc381df9a280078a12361d4a236126c9"
     },
     {
       "path": "firmware/components/kira_connection/kira_connection.c",
