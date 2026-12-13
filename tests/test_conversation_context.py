@@ -24,6 +24,18 @@ class ConversationContextTests(unittest.TestCase):
             default_city="Test city",
         )
 
+    def test_spoken_style_is_static_for_voice_and_absent_from_text_chat(self):
+        from dataclasses import replace
+
+        for instruction in (None, 1, "x" * 4097):
+            with self.assertRaises(ValueError):
+                replace(self.context, spoken_instruction=instruction)
+        context = replace(self.context, spoken_instruction="Synthetic spoken style")
+        arguments = {"user_text": "Synthetic question", "satellite": {"room": "office"}, "history": [], "memory_context": "", "date": "date"}
+        self.assertIn("Synthetic spoken style", context.messages(**arguments, spoken=True)[0]["content"])
+        self.assertNotIn("Synthetic spoken style", context.messages(**arguments)[0]["content"])
+        self.assertIn("Synthetic spoken style", context.warmup_messages(date="date", memory_context="")[0]["content"])
+
     def test_complete_instructions_and_history_order_are_retained(self):
         satellite = {
             "room": "office",

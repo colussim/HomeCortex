@@ -108,6 +108,23 @@ configuration after an interrupted activation. Cancelled downloads can leave
 partial Ollama blobs. Existing installed tags are never overwritten by download.
 Models requiring a cloud service or custom registry are rejected.
 
+Natural voice dialogue can enable `conversation.followup_enabled: true` in the
+private runtime configuration. The published default stays false. TAB5 0.3.5
+already supports an eight second followup window after speaking, bounded to
+twelve turns per wake. Silence, thanks and complete goodbye phrases close it.
+The server owns conversation context and oral presentation in both languages.
+
+`conversation.response_reuse_enabled: true` retains eligible direct knowledge
+answers for 24 hours, at most 32 per authenticated identity. A normalized repeat
+with the same relevant context can skip inference. Corrections, changed memory,
+speakers, rooms and presentation change the key. Actions, current device state,
+time, weather, search and tool results are excluded. Cached model output does
+not become verified memory. Clearing conversation history clears this cache.
+The existing TTS cache remains separate. `conversation.progress_delay_seconds`
+defaults to 2.5, so a fast fresh answer does not announce thinking. Reuse is exact,
+rather than model training or semantic matching. Speaking over ongoing playback
+requires separate acoustic work and is not part of this continuation window.
+
 Text chat can select a faster Ollama inference profile through
 `llm.chat_ollama_think` in the private runtime `config/kira.yaml`. The development
 configuration sets it to `false` while keeping `llm.ollama_think: true` for voice.

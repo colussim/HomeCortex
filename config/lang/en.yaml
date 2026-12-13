@@ -49,6 +49,15 @@ quick_replies:
   compliment:
     phrases: ["you are beautiful", "you're beautiful", "you are pretty", "you're pretty"]
     reply: "Thank you, that's kind of you."
+  goodbye:
+    phrases:
+    - that is all
+    - that's all
+    - goodbye
+    - bye
+    - stop listening
+    - we are done
+    reply: See you.
 ha_uncertain_action_prefixes: ["turn", "switch"]
 ha_generic_targets: ["lamp", "lamps", "light", "lights", "shutter", "shutters", "blind", "blinds", "socket", "sockets", "heating"]
 ha_target_articles: ["the", "a", "an"]
@@ -528,3 +537,68 @@ explicit_memory:
   recalled: 'Here are the most recent memories you asked me to keep here:
 
     {items}'
+
+response_reuse:
+  question_prefixes:
+  - why
+  - how does
+  - how do
+  - what is
+  - what are
+  - explain
+  excluded_words:
+  - my
+  - mine
+  - our
+  - ours
+  - your
+  - yours
+  - me
+  - you
+  - here
+  - this
+  - that
+  - she
+  - he
+  - they
+  - now
+  - today
+  - tomorrow
+  - yesterday
+  - current
+  - latest
+  - price
+  - weather
+  - time
+  - date
+  - battery
+  - charging
+  - medicine
+  - treatment
+  - health
+  - tax
+  - legal
+  - investment
+  excluded_phrases:
+  - and then
+  - again
+  - actually
+  - verify
+  - check
+  - update
+  - on the internet
+  - this answer
+  - you said
+  unusable_replies:
+  - i do not know
+  - i don't know
+  - i cannot
+  - unavailable
+  - not found
+  - not enough
+  - an error
+voice_conversation_instruction: Answer like a spoken conversation, with familiar natural language
+  and short sentences. Lead with the useful answer. Avoid repeated introductions and document style
+  wording. Follow the conversation and interpret brief replies in their context. Ask one short question
+  only when clarification is necessary. Do not announce that you are thinking. Invent neither lived
+  experiences nor certainty.

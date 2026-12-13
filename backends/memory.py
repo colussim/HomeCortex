@@ -9,7 +9,9 @@ data and never authorizes device actions.
 """
 
 import logging
+import math
 import os
+import re
 import sqlite3
 import stat
 import threading
@@ -143,6 +145,7 @@ def init():
             """)
             migration = Path(__file__).parent / "migrations/0001_explicit_notes.sql"
             connection.executescript(migration.read_text(encoding="utf-8"))
+            connection.executescript((Path(__file__).parent / "migrations/0002_answer_reuse.sql").read_text(encoding="utf-8"))
             connection.commit()
         except (sqlite3.Error, OSError, UnicodeError):
             connection.close()
@@ -327,10 +330,47 @@ def get_history(satellite_id: int, limit: int = 6) -> list[dict]:
     return [{"role": r["role"], "content": r["content"]} for r in reversed(rows)]
 
 
+def _answer_key(identity: int, key: str, timestamp: float) -> None:
+    _explicit_identity(identity)
+    if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{64}", key):
+        raise ValueError("Answer reuse requires a SHA256 context key")
+    if type(timestamp) not in (int, float) or not math.isfinite(timestamp) or timestamp < 0:
+        raise ValueError("Answer reuse requires a finite positive timestamp")
+
+
+def get_reusable_answer(identity: int, key: str, now: float) -> str | None:
+    _answer_key(identity, key, now)
+    with _database() as connection:
+        row = connection.execute(
+            "SELECT answer FROM reusable_answers WHERE satellite_id=? AND context_key=? AND expires>?",
+            (identity, key, now),
+        ).fetchone()
+    return row["answer"] if row else None
+
+
+def save_reusable_answer(identity: int, key: str, answer: str, expires: float) -> None:
+    _answer_key(identity, key, expires)
+    if not isinstance(answer, str) or not answer.strip() or len(answer) > 2000:
+        raise ValueError("Reusable answer content is invalid")
+    with _database() as connection:
+        connection.execute(
+            "INSERT INTO reusable_answers(satellite_id,context_key,answer,expires) VALUES (?,?,?,?) "
+            "ON CONFLICT(satellite_id,context_key) DO UPDATE SET answer=excluded.answer,expires=excluded.expires",
+            (identity, key, answer, expires),
+        )
+        connection.execute(
+            "DELETE FROM reusable_answers WHERE satellite_id=? AND context_key NOT IN "
+            "(SELECT context_key FROM reusable_answers WHERE satellite_id=? ORDER BY expires DESC,rowid DESC LIMIT 32)",
+            (identity, identity),
+        )
+        connection.execute("DELETE FROM reusable_answers WHERE expires<=?", (expires - 86400,))
+
+
 def clear_history(satellite_id: int):
     """Delete only the explicitly selected conversation."""
     with _database() as connection:
         connection.execute("DELETE FROM history WHERE satellite_id=?", (satellite_id,))
+        connection.execute("DELETE FROM reusable_answers WHERE satellite_id=?", (satellite_id,))
 
 
 # ──------------------------- Stats and automatic adaptation ──-------------------------

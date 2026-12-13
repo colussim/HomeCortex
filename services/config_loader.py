@@ -102,13 +102,30 @@ class KiraConfig:
 
     @property
     def voice_followup_enabled(self) -> bool:
-        conversation = self._d.get("conversation", {})
-        if not isinstance(conversation, dict):
-            raise TypeError("Conversation configuration must be a mapping")
-        enabled = conversation.get("followup_enabled", False)
+        enabled = self._conversation_setting("followup_enabled", False)
         if type(enabled) is not bool:
             raise ValueError("Conversation followup enablement must be a boolean")
         return enabled
+
+    def _conversation_setting(self, key: str, default: Any) -> Any:
+        conversation = self._d.get("conversation", {})
+        if not isinstance(conversation, dict):
+            raise TypeError("Conversation configuration must be a mapping")
+        return conversation.get(key, default)
+
+    @property
+    def response_reuse_enabled(self) -> bool:
+        value = self._conversation_setting("response_reuse_enabled", True)
+        if type(value) is not bool:
+            raise ValueError("Answer reuse enablement must be a boolean")
+        return value
+
+    @property
+    def voice_progress_delay_seconds(self) -> float:
+        value = self._conversation_setting("progress_delay_seconds", 2.5)
+        if type(value) not in (int, float) or not 0 <= value <= 10:
+            raise ValueError("Voice progress delay must be between zero and ten seconds")
+        return float(value)
 
     def _get(self, *keys, default=None):
         return _get(self._d, *keys, default=default)

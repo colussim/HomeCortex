@@ -15,10 +15,13 @@ class ConversationContext:
     speaker_template: str
     language_name: str
     default_city: str
+    spoken_instruction: str = ""
     static_prefix: str = field(init=False, repr=False)
     _reference_suffix: str = field(init=False, repr=False)
 
     def __post_init__(self):
+        if not isinstance(self.spoken_instruction, str) or len(self.spoken_instruction) > 4096:
+            raise ValueError("Spoken presentation instruction must be a bounded string")
         known = {"date", "room", "location", "language_name", "default_city"}
         fields = {
             name
@@ -56,9 +59,10 @@ class ConversationContext:
             history=[],
             memory_context=memory_context,
             date=date,
+            spoken=True,
         )
 
-    def messages(self, *, user_text, satellite, history, memory_context, date):
+    def messages(self, *, user_text, satellite, history, memory_context, date, spoken=False):
         """Retain every instruction while appending changing context after the prefix."""
         room = satellite["room"]
         speaker = ""
@@ -79,8 +83,9 @@ class ConversationContext:
             "content": "HomeCortex context record:\n"
             + json.dumps(context, ensure_ascii=False),
         }
+        prefix = self.static_prefix + ("\n" + self.spoken_instruction if spoken and self.spoken_instruction else "")
         return [
-            {"role": "system", "content": self.static_prefix},
+            {"role": "system", "content": prefix},
             metadata,
             *history,
             {"role": "user", "content": user_text},

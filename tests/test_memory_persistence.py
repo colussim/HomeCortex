@@ -45,7 +45,7 @@ def load_memory(path):
 
 
 class MemoryPersistenceTests(unittest.TestCase):
-    def test_explicit_migration_preserves_legacy_data_and_records_one_version(self):
+    def test_migrations_preserve_legacy_data_and_record_versions(self):
         with contextlib.closing(sqlite3.connect(self.path)) as connection, connection:
             connection.execute(
                 "CREATE TABLE facts (id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL, "
@@ -58,7 +58,7 @@ class MemoryPersistenceTests(unittest.TestCase):
         self.memory.close()
         self.memory.init()
         versions = self.memory._conn.execute("SELECT version FROM homecortex_memory_migrations").fetchall()
-        self.assertEqual([row[0] for row in versions], [1])
+        self.assertEqual([row[0] for row in versions], [1, 2])
         self.assertEqual(self.memory.list_explicit_notes(1), ["Private note"])
         self.assertEqual(self.memory.get_facts(), ["Legacy fact"])
 

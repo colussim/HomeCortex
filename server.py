@@ -29,6 +29,7 @@ from ollama import ResponseError
 
 from backends import llm, memory, stt
 from backends import tts as tts_backend
+from services.answer_reuse import AnswerReuse
 from services.conversation_context import ConversationContext
 from services.conversation_memory import ConversationMemory
 from services.diagnostics import report_failure
@@ -737,6 +738,7 @@ CONVERSATION_CONTEXT = ConversationContext(
     speaker_template=LANG.speaker_context,
     language_name=LANG.language_name,
     default_city=KIRA.weather_default_city,
+    spoken_instruction=LANG._d.get("voice_conversation_instruction", ""),
 )
 
 
@@ -840,15 +842,34 @@ def router_llm(user_text: str, satellite: dict) -> tuple[str, str, bool]:
         memory.save_exchange(sat_id, user_text, known_reply)
         return "SPEECH", known_reply, False
 
+    history = list(get_memory(sat_id))
+    memory_context = memory.build_memory_context(sat_id)
+    reuse = AnswerReuse(memory, LANG._d)
+    key = None
+    search_required = "web_search" in SERVICES_DYNAMIQUES and requires_search(user_text, LANG._d)
+    protected = [*PERSONAS.family_names, *HA_ALIAS_MAP, *HA_ROOMS, *HOME_COMMAND_ROUTING.actions]
+    if KIRA.response_reuse_enabled and not search_required and reuse.eligible(user_text, protected):
+        key = reuse.key(user_text, history, {
+            "identity": sat_id, "room": satellite["room"],
+            "location": satellite.get("location", satellite["room"]),
+            "speaker": satellite.get("speaker", ""), "language": LANG.language,
+            "text_chat": is_text_chat(), "date": now.split(" ", 1)[0],
+            "prompt": CONVERSATION_CONTEXT.static_prefix,
+            "voice_style": LANG._d.get("voice_conversation_instruction", ""),
+            "memory": memory_context, "model": KIRA._d.get("llm", {}),
+        })
+        cached = reuse.lookup(sat_id, key)
+        if cached is not None:
+            push_memory(sat_id, "user", user_text)
+            push_memory(sat_id, "assistant", cached)
+            memory.save_exchange(sat_id, user_text, cached)
+            return "SPEECH", cached, False
     messages = CONVERSATION_CONTEXT.messages(
-        user_text=user_text,
-        satellite=satellite,
-        history=list(get_memory(sat_id)),
-        memory_context=memory.build_memory_context(sat_id),
-        date=now,
+        user_text=user_text, satellite=satellite, history=history,
+        memory_context=memory_context, date=now, spoken=not is_text_chat(),
     )
 
-    if "web_search" in SERVICES_DYNAMIQUES and requires_search(user_text, LANG._d):
+    if search_required:
         return _execute_tools({"tool_calls": [{"function": {
             "name": "web_search", "arguments": {"query": user_text},
         }}]}, messages, sat_id)
@@ -877,10 +898,13 @@ def router_llm(user_text: str, satellite: dict) -> tuple[str, str, bool]:
         push_memory(sat_id, "assistant", reply)
         return "HA", "", False
 
+    expects_reply = detect_expect_reply(reply)
+    if key is not None and not expects_reply:
+        reuse.remember(sat_id, key, reply)
     push_memory(sat_id, "user",      user_text)
     push_memory(sat_id, "assistant", reply)
     memory.save_exchange(sat_id, user_text, reply)
-    return "SPEECH", reply, detect_expect_reply(reply)
+    return "SPEECH", reply, expects_reply
 
 
 def _search_tool_reply(result: dict, question: str) -> str:
@@ -1004,6 +1028,7 @@ async def process_kira(request: Request):
         lambda: _dispatch(satellite["id"], _process_audio, audio_data, satellite),
         enabled=request.headers.get("X-Kira-Progress") == "audio-v1",
         language=LANG.language,
+        delay_seconds=KIRA.voice_progress_delay_seconds,
     )
 
 
@@ -1059,7 +1084,7 @@ def _quick_reply_response(user_text: str, satellite: dict) -> dict | None:
     push_memory(identity, "assistant", reply)
     memory.save_exchange(identity, user_text, reply)
     response = _make_response(user_text, satellite["room"], reply, "no_action", "SPEECH", False)
-    response["end_conversation"] = kind == "thanks"
+    response["end_conversation"] = kind in {"thanks", "goodbye"}
     if kind == "identity" and LANG.language == "fr" and reply == quick.replies[kind]:
         response["local_reply"] = "identity"
     return response

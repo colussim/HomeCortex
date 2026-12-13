@@ -88,6 +88,66 @@ def load_server():
 
 
 class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_repeated_knowledge_answers_reuse_durable_context_without_inference(self):
+        from services.conversation_memory import ConversationMemory
+        from tests.test_memory_persistence import load_memory
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = load_memory(Path(directory) / "memory.db")
+            store.init()
+            try:
+                self.server.memory = store
+                self.server.CONVERSATION_MEMORY = ConversationMemory(store, max_turns=10)
+                self.server.llm.chat.return_value = {"content": "La lumière bleue est davantage diffusée dans l'atmosphère."}
+                for index in range(2):
+                    result = await self.post_turn("/transcribe", "Pourquoi le ciel est bleu ?")
+                    self.assertEqual(result.status_code, 200)
+                    self.assertNotIn("X-Kira-Progress", result.headers)
+                    self.assertIn("diffusée", result.json()["reply"])
+                    self.assertEqual(self.server.llm.chat.call_count, 1)
+                self.server.push_memory(-1001, "user", "Explique pour un enfant")
+                self.server.push_memory(-1001, "assistant", "D'accord")
+                await self.post_turn("/transcribe", "Pourquoi le ciel est bleu ?")
+                self.assertEqual(self.server.llm.chat.call_count, 2)
+                store.save_explicit_note(-1001, "Synthetic preference")
+                await self.post_turn("/transcribe", "Pourquoi le ciel est bleu ?")
+                self.assertEqual(self.server.llm.chat.call_count, 3)
+                self.assertEqual(store.get_facts(), [])
+                self.server.ask_home_assistant.assert_not_called()
+            finally:
+                store.close()
+
+    async def test_reuse_never_replays_tool_results_and_text_remains_distinct(self):
+        from services.conversation_memory import ConversationMemory
+        from tests.test_memory_persistence import load_memory
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = load_memory(Path(directory) / "memory.db")
+            store.init()
+            try:
+                self.server.memory = store
+                self.server.CONVERSATION_MEMORY = ConversationMemory(store, max_turns=10)
+                tool = Mock(return_value="Synthetic current tool result")
+                self.server.SERVICES_DYNAMIQUES = {"get_weather": tool}
+                self.server.llm.chat.return_value = {"tool_calls": [{"function": {"name": "get_weather", "arguments": {}}}]}
+                for _ in range(2):
+                    await self.post_turn("/transcribe", "Pourquoi le ciel est bleu ?")
+                self.assertEqual(tool.call_count, 2)
+                self.assertEqual(store._conn.execute("SELECT count(*) FROM reusable_answers").fetchone()[0], 0)
+                self.server.llm.chat.return_value = {"content": "Synthetic stable explanation."}
+                await self.post_turn("/transcribe", "Pourquoi le ciel est bleu ?")
+                await self.post_turn("/chat", "Pourquoi le ciel est bleu ?")
+                self.assertEqual(self.server.llm.chat.call_count, 4)
+            finally:
+                store.close()
+
+    async def test_goodbye_closes_followup_without_model_inference(self):
+        with patch.object(self.server.KIRA, "_d", {"conversation": {"followup_enabled": True}}):
+            for phrase in ("C'est tout", "Au revoir"):
+                result = await self.post_turn("/transcribe", phrase)
+                self.assertTrue(result.json()["end_conversation"])
+        self.server.llm.chat.assert_not_called()
+
     async def test_personalized_identity_preserves_synthesis_instead_of_local_cue(self):
         response = self.server._quick_reply_response("Qui es-tu ?", {"id": -1001, "room": "diagnostic", "speaker": "Synthetic"})
         self.assertIn("Synthetic", response["reply"])
@@ -914,7 +974,7 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(analysis.done())
         self.release.set()
         completed = await analysis
-        self.assertEqual(completed.headers["X-Kira-Progress"], "thinking-fr")
+        self.assertNotIn("X-Kira-Progress", completed.headers)
         self.assertEqual(completed.json()["reply"], "Synthetic analysis")
         self.server.ask_home_assistant.assert_called_once()
 

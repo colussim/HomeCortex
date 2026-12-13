@@ -32,6 +32,44 @@ class InferenceResponseTests(unittest.IsolatedAsyncioTestCase):
             {"status": "success"},
         )
 
+    async def test_fast_inference_finishes_inside_the_quiet_progress_window(self):
+        async def work():
+            notify_inference_started()
+            await asyncio.sleep(0.005)
+            return {"status": "success", "reply": "Synthetic fast answer"}
+
+        response = await inference_response(work, enabled=True, language="fr", delay_seconds=0.05)
+        self.assertEqual(response["reply"], "Synthetic fast answer")
+
+    async def test_slow_inference_and_cancellation_during_the_quiet_window(self):
+        entered, finished = asyncio.Event(), asyncio.Event()
+
+        async def work():
+            notify_inference_started()
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                finished.set()
+
+        response = await inference_response(work, enabled=True, language="en", delay_seconds=0.005)
+        self.assertEqual(response.headers["X-Kira-Progress"], "thinking-en")
+        reader = asyncio.create_task(anext(response.body_iterator))
+        await asyncio.sleep(0)
+        reader.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await reader
+        await finished.wait()
+        entered.clear()
+        finished.clear()
+        task = asyncio.create_task(inference_response(work, enabled=True, language="fr", delay_seconds=1))
+        await entered.wait()
+        await asyncio.sleep(0)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        await asyncio.wait_for(finished.wait(), 1)
+
     async def test_headers_arrive_before_the_answer_without_changing_json(self):
         release = asyncio.Event()
 

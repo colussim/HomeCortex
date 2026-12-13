@@ -38,6 +38,7 @@ async def inference_response(
     *,
     enabled: bool,
     language: str,
+    delay_seconds: float = 0,
 ) -> dict[str, Any] | StreamingResponse:
     if not enabled:
         return await operation()
@@ -53,6 +54,8 @@ async def inference_response(
         await asyncio.wait(
             (producer, notification), return_when=asyncio.FIRST_COMPLETED
         )
+        if not producer.done() and delay_seconds:
+            await asyncio.wait((producer,), timeout=delay_seconds)
         if producer.done():
             return await producer
     except asyncio.CancelledError:

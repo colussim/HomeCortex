@@ -74,6 +74,15 @@ quick_replies:
   compliment:
     phrases: ["tu es belle", "t'es belle", "tu es jolie", "t'es jolie"]
     reply: "Merci, c'est gentil de ta part."
+  goodbye:
+    phrases:
+    - c'est tout
+    - c’est tout
+    - on arrête
+    - au revoir
+    - à bientôt
+    - tu peux arrêter
+    reply: À bientôt.
 ha_uncertain_action_prefixes: ["lune", "l'impe"]
 ha_generic_targets: ["lampe", "lampes", "lumière", "lumières", "volet", "volets", "store", "stores", "prise", "prises", "chauffage", "clim"]
 ha_target_articles: ["le", "la", "les", "l'", "un", "une"]
@@ -663,3 +672,73 @@ explicit_memory:
   recalled: 'Voici les souvenirs les plus récents que tu m''as demandé de retenir ici :
 
     {items}'
+
+response_reuse:
+  question_prefixes:
+  - pourquoi
+  - comment fonctionne
+  - comment fonctionnent
+  - qu'est ce que
+  - c'est quoi
+  - explique
+  excluded_words:
+  - mon
+  - ma
+  - mes
+  - notre
+  - nos
+  - ton
+  - ta
+  - tes
+  - votre
+  - vos
+  - moi
+  - toi
+  - ici
+  - ça
+  - cela
+  - elle
+  - elles
+  - lui
+  - eux
+  - maintenant
+  - aujourd'hui
+  - demain
+  - hier
+  - actuel
+  - dernières
+  - prix
+  - météo
+  - heure
+  - date
+  - batterie
+  - charge
+  - médicament
+  - traitement
+  - santé
+  - impôt
+  - juridique
+  - investissement
+  excluded_phrases:
+  - et puis
+  - encore
+  - en fait
+  - vérifie
+  - actualise
+  - mets à jour
+  - sur internet
+  - cette réponse
+  - tu as dit
+  unusable_replies:
+  - je ne sais pas
+  - je ne peux pas
+  - indisponible
+  - pas trouvé
+  - pas assez
+  - impossible
+  - une erreur
+voice_conversation_instruction: Réponds comme dans un échange oral, avec un tutoiement naturel et
+  des phrases courtes. Commence par la réponse utile. Évite les introductions répétées et les formules
+  de document. Tiens compte de la conversation et comprends les réponses brèves dans leur contexte.
+  Pose une question courte seulement si une précision est nécessaire. N'annonce pas que tu réfléchis.
+  N'invente ni expérience vécue ni certitude.
