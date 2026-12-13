@@ -1,4 +1,32 @@
-# TAB5 root certificate preservation
+# TAB5 voice dialogue and certificate preservation
+
+## Bounded dialogue in 0.2.38
+
+The [dialogue correction](patches/0003-add-bounded-dialogue.patch) targets the
+exact 0.2.37 identities in the [dialogue manifest](dialogue-source-manifest.json).
+After successful reply playback, the existing codec settling delay precedes an
+eight second local speech onset window. Confirmed speech starts a normal bounded
+utterance with its beginning retained. Silence returns to wake detection without
+an HTTP request. A session permits up to twelve turns. The optional boolean
+`end_conversation` closes after playback, including a standalone thanks reply.
+Empty replies, cancellation and failures also end the exchange. The existing
+French household completion recording now allows a continuation window.
+
+Verify all baseline hashes before applying this patch with `git apply --check`.
+An exact candidate already needs no reapplication. Run native host checks and a
+complete ESP-IDF build. Native security and duplication qualification uses an
+explicit committed revision containing this patch and manifest:
+
+```sh
+make quality-tab5 TAB5_SOURCE=/path/to/candidate QUALITY_BASE_REF=<committed-dialogue-archive>
+```
+
+Update only the application at 0x10000 after preserving and verifying the previous
+application, partition table and private settings. Keep NVS, models and companion
+firmware unchanged. Confirm version 0.2.38 on boot. Physical dialogue and acoustic
+timing acceptance remain separate from compilation and host tests.
+
+## Root certificate preservation
 
 Firmware 0.2.37 prevents the physical settings form from removing PEM certificate
 line endings. The certificate field now enables multiline mode before loading

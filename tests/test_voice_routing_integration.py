@@ -88,6 +88,56 @@ def load_server():
 
 
 class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_quick_replies_skip_models_speaker_and_actions_in_both_languages(self):
+        from services.config_loader import LangConfig
+
+        root = Path(__file__).parents[1]
+        speaker = Mock()
+        cases = {
+            "fr": [("Hey Kira, qui es-tu ?", "identity"), ("Qui est tu ?", "identity"),
+                   ("Donne-moi l'heure", "time"), ("Merci Kira !", "thanks")],
+            "en": [("Hey Kira, who are you?", "identity"),
+                   ("What time is it?", "time"), ("Thank you Kira!", "thanks")],
+        }
+        with patch.object(self.server, "speaker_backend", speaker), patch.object(self.server.KIRA, "_d", {"speaker": {"enabled": True}}):
+            for language, questions in cases.items():
+                self.server.LANG = LangConfig(yaml.safe_load((root / "config/lang" / (language + ".yaml")).read_text()))
+                for path in ("/chat", "/transcribe"):
+                    for question, kind in questions:
+                        with self.subTest(language=language, path=path, question=question):
+                            self.server.stt.transcribe.return_value = question
+                            response = await self.client.post(path, headers={"X-Token": "synthetic_one", "X-Kira-Progress": "audio-v1"}, **({"json": {"text": question}} if path == "/chat" else {"content": b"synthetic"}))
+                            body = response.json()
+                            self.assertEqual(response.status_code, 200)
+                            self.assertEqual(body["heard"], question)
+                            self.assertEqual(body["end_conversation"], kind == "thanks")
+                            self.assertFalse(body["expect_reply"])
+                            self.assertEqual(body["ha_ack"], "no_action")
+                            self.assertNotIn("X-Kira-Progress", response.headers)
+                            if kind != "time":
+                                self.assertEqual(body["reply"], self.server.LANG._d["quick_replies"][kind]["reply"])
+        speaker.identify.assert_not_called()
+        self.server.llm.chat.assert_not_called()
+        self.server.ask_home_assistant.assert_not_called()
+
+    async def test_clock_quick_reply_uses_current_time_each_turn(self):
+        with patch.object(self.server, "datetime") as clock:
+            clock.now.return_value = types.SimpleNamespace(hour=9, minute=5)
+            first = await self.post_turn("/transcribe", "L'heure ?")
+            clock.now.return_value = types.SimpleNamespace(hour=10, minute=12)
+            second = await self.post_turn("/transcribe", "L'heure ?")
+        self.assertEqual(first.json()["reply"], self.server.LANG.time_reply(9, 5))
+        self.assertEqual(second.json()["reply"], self.server.LANG.time_reply(10, 12))
+        self.assertNotEqual(first.json()["reply"], second.json()["reply"])
+        self.server.memory.save_exchange.assert_called()
+
+    async def test_thanks_with_a_request_keeps_the_normal_route(self):
+        self.server.llm.chat.return_value = {"content": "Synthetic recipe"}
+        result = await self.post_turn("/transcribe", "Merci, donne-moi la recette pour six personnes")
+        self.assertEqual(result.json()["reply"], "Synthetic recipe")
+        self.assertNotIn("end_conversation", result.json())
+        self.server.llm.chat.assert_called_once()
+
     async def test_person_aliases_use_one_prompt_answer_for_voice_and_text(self):
         from services.config_loader import PersonasConfig
 

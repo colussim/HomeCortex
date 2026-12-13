@@ -1,0 +1,345 @@
+--- a/firmware/CMakeLists.txt
++++ b/firmware/CMakeLists.txt
+@@ -1,5 +1,5 @@
+ # Author: Emmanuel COLUSSI
+ cmake_minimum_required(VERSION 3.16)
+-set(PROJECT_VER "0.2.37")
++set(PROJECT_VER "0.2.38")
+ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+ project(kira_tab5)
+--- a/firmware/components/kira_audio/include/kira_audio.h
++++ b/firmware/components/kira_audio/include/kira_audio.h
+@@ -48,6 +48,10 @@
+ // Preserve the full recording when speech is uncertain. Otherwise stop after trailing silence.
+ esp_err_t kira_audio_capture_utterance(unsigned seconds, uint8_t** wav, size_t* bytes,
+     kira_audio_cancel_t cancelled);
++// A timeout returns no allocation and needs no backend request.
++// The onset wait is separate from the configured maximum utterance duration.
++esp_err_t kira_audio_capture_followup(unsigned seconds, unsigned wait_ms, uint8_t** wav,
++    size_t* bytes, kira_audio_cancel_t cancelled);
+ // Buffer remains owned by the caller until playback returns. Stop cancels at PCM boundaries.
+ esp_err_t kira_audio_play_wav(const uint8_t* wav, size_t bytes, kira_audio_cancel_t cancelled);
+ // Background wake worker only: a successful begin must be paired with end before notifying voice.
+--- a/firmware/components/kira_audio/kira_audio_session.c
++++ b/firmware/components/kira_audio/kira_audio_session.c
+@@ -68,7 +68,7 @@
+ }
+ 
+ static esp_err_t capture_wav(unsigned seconds, uint8_t** wav, size_t* bytes,
+-    kira_audio_cancel_t cancelled, bool detect_end)
++    kira_audio_cancel_t cancelled, bool detect_end, unsigned wait_ms)
+ {
+     if (!wav || !bytes || seconds < 2 || seconds > 12)
+         return ESP_ERR_INVALID_ARG;
+@@ -108,9 +108,21 @@
+     unsigned speech_frames = 0;
+     unsigned silence_frames = 0;
+     bool speech_started = false;
++    int64_t listen_deadline = esp_timer_get_time() + (int64_t)wait_ms * 1000;
+     while (error == ESP_OK && offset < pcm_bytes && !kira_audio_cancelled(expected)
+         && !(cancelled && cancelled()))
+     {
++        if (wait_ms && !speech_started && esp_timer_get_time() >= listen_deadline)
++        {
++            error = ESP_ERR_TIMEOUT;
++            break;
++        }
++        // Retain the onset while idle time stays outside the bounded request payload.
++        if (wait_ms && !speech_started && offset >= 9600)
++        {
++            memmove(output + 44, output + 44 + 960, offset - 960);
++            offset -= 960;
++        }
+         size_t samples = (pcm_bytes - offset) / 2;
+         if (samples > 480)
+             samples = 480;
+@@ -160,22 +172,31 @@
+     else
+     {
+         heap_caps_free(output);
+-        ESP_LOGW(TAG, "Audio capture failed: %s", esp_err_to_name(error));
+-    }
+-    kira_audio_release(expected, error);
++        if (error != ESP_ERR_TIMEOUT)
++            ESP_LOGW(TAG, "Audio capture failed: %s", esp_err_to_name(error));
++    }
++    kira_audio_release(expected, error == ESP_ERR_TIMEOUT ? ESP_OK : error);
+     return error;
+ }
+ 
+ esp_err_t kira_audio_capture_wav(unsigned seconds, uint8_t** wav, size_t* bytes,
+     kira_audio_cancel_t cancelled)
+ {
+-    return capture_wav(seconds, wav, bytes, cancelled, false);
++    return capture_wav(seconds, wav, bytes, cancelled, false, 0);
+ }
+ 
+ esp_err_t kira_audio_capture_utterance(unsigned seconds, uint8_t** wav, size_t* bytes,
+     kira_audio_cancel_t cancelled)
+ {
+-    return capture_wav(seconds, wav, bytes, cancelled, true);
++    return capture_wav(seconds, wav, bytes, cancelled, true, 0);
++}
++
++esp_err_t kira_audio_capture_followup(unsigned seconds, unsigned wait_ms, uint8_t** wav,
++    size_t* bytes, kira_audio_cancel_t cancelled)
++{
++    if (!wait_ms || wait_ms > 8000)
++        return ESP_ERR_INVALID_ARG;
++    return capture_wav(seconds, wav, bytes, cancelled, true, wait_ms);
+ }
+ 
+ esp_err_t kira_audio_play_wav(const uint8_t* data, size_t bytes, kira_audio_cancel_t cancelled)
+--- a/firmware/components/kira_backend/include/kira_backend.h
++++ b/firmware/components/kira_backend/include/kira_backend.h
+@@ -10,6 +10,7 @@
+ {
+     char reply[2049];
+     bool expect_reply;
++    bool end_conversation;
+     bool home_action_completed;
+ } kira_backend_reply_t;
+ 
+--- a/firmware/components/kira_backend/kira_backend.c
++++ b/firmware/components/kira_backend/kira_backend.c
+@@ -217,6 +217,7 @@
+     const cJSON* status = cJSON_GetObjectItemCaseSensitive(json, "status");
+     const cJSON* text = cJSON_GetObjectItemCaseSensitive(json, "reply");
+     const cJSON* followup = cJSON_GetObjectItemCaseSensitive(json, "expect_reply");
++    const cJSON* ending = cJSON_GetObjectItemCaseSensitive(json, "end_conversation");
+     const cJSON* category = cJSON_GetObjectItemCaseSensitive(json, "category");
+     const cJSON* acknowledgement = cJSON_GetObjectItemCaseSensitive(json, "ha_ack");
+     const cJSON* reason = cJSON_GetObjectItemCaseSensitive(json, "reason");
+@@ -226,6 +227,7 @@
+         memset(reply, 0, sizeof(*reply));
+     else if (!envelope_valid
+         || strcmp(status->valuestring, "success") || !cJSON_IsString(text)
++        || (ending && !cJSON_IsBool(ending))
+         || strlen(text->valuestring) >= sizeof(reply->reply))
+         error = ESP_ERR_INVALID_RESPONSE;
+     else
+@@ -233,6 +235,7 @@
+         memset(reply, 0, sizeof(*reply));
+         strcpy(reply->reply, text->valuestring);
+         reply->expect_reply = cJSON_IsTrue(followup);
++        reply->end_conversation = cJSON_IsTrue(ending);
+         reply->home_action_completed = !reply->expect_reply
+             && cJSON_IsString(category) && !strcmp(category->valuestring, "HA")
+             && cJSON_IsString(acknowledgement) && !strcmp(acknowledgement->valuestring, "ok");
+--- a/firmware/components/kira_voice/kira_voice.c
++++ b/firmware/components/kira_voice/kira_voice.c
+@@ -78,8 +78,8 @@
+         phase(KIRA_VOICE_WAIT_NETWORK);
+         return ESP_OK;
+     }
+-    // Bound follow-up recording to prevent an accidental endless conversation.
+-    for (unsigned turn = 0; turn < 3 && !cancelled(); ++turn)
++    // Keep repeated background speech from extending a session indefinitely.
++    for (unsigned turn = 0; turn < 12 && !cancelled(); ++turn)
+     {
+         esp_err_t error = kira_audio_stop();
+         if (error != ESP_OK)
+@@ -91,7 +91,14 @@
+         uint8_t* wav = NULL;
+         size_t bytes = 0;
+         phase(KIRA_VOICE_LISTENING);
+-        error = kira_audio_capture_utterance(config.capture_seconds, &wav, &bytes, cancelled);
++        error = turn == 0
++            ? kira_audio_capture_utterance(config.capture_seconds, &wav, &bytes, cancelled)
++            : kira_audio_capture_followup(config.capture_seconds, 8000, &wav, &bytes, cancelled);
++        if (turn && error == ESP_ERR_TIMEOUT && !cancelled())
++        {
++            heap_caps_free(wav);
++            break;
++        }
+         if (error != ESP_OK || cancelled())
+         {
+             heap_caps_free(wav);
+@@ -109,9 +116,8 @@
+             error = kira_audio_play_local(KIRA_AUDIO_COMPLETED_MESSAGE, cancelled);
+             if (error != ESP_OK || cancelled())
+                 return cancelled() ? ESP_OK : error;
+-            break;
+-        }
+-        if (reply.reply[0])
++        }
++        else if (reply.reply[0])
+         {
+             phase(KIRA_VOICE_SYNTHESIZING);
+             error = kira_backend_tts(&config, reply.reply, &wav, &bytes, cancelled);
+@@ -126,7 +132,7 @@
+             if (error != ESP_OK || cancelled())
+                 return cancelled() ? ESP_OK : error;
+         }
+-        if (!reply.expect_reply)
++        if (!reply.reply[0] || reply.end_conversation)
+             break;
+     }
+     phase(KIRA_VOICE_IDLE);
+--- a/firmware/tests/audio_test.c
++++ b/firmware/tests/audio_test.c
+@@ -137,6 +137,7 @@
+         samples[i + 1] = 9876;
+     }
+     ++reads;
++    clock_us += (int64_t)(bytes / 4) * 1000000 / 16000;
+     if (!background_open)
+         assert(kira_audio_play(0) == ESP_ERR_INVALID_STATE);
+     if (cancel_capture)
+@@ -331,6 +332,40 @@
+     cancel_capture = true;
+     assert(kira_audio_capture_utterance(6, &captured, &captured_size, NULL) == ESP_ERR_INVALID_STATE);
+     assert(!captured && !captured_size && reads == 1 && closes == 1 && vad_destroys == 1 && !exclusive_session);
++
++    reset_driver();
++    int64_t listen_started = clock_us;
++    assert(kira_audio_capture_followup(6, 8000, &captured, &captured_size, NULL) == ESP_ERR_TIMEOUT);
++    assert(!captured && !captured_size && reads == 267 && closes == 1 && vad_destroys == 1);
++    assert(clock_us - listen_started == 8010000 && !exclusive_session);
++    assert(kira_audio_snapshot().error == ESP_OK);
++
++    reset_driver();
++    for (unsigned i = 250; i < 260; ++i)
++        vad_frames[i] = true;
++    assert(kira_audio_capture_followup(6, 8000, &captured, &captured_size, NULL) == ESP_OK);
++    assert(captured && captured_size == 44 + 38 * 960 && reads == 284 && closes == 1);
++    heap_caps_free(captured);
++
++    reset_driver();
++    for (unsigned i = 0; i < 5; ++i)
++        vad_frames[i] = true;
++    assert(kira_audio_capture_followup(6, 8000, &captured, &captured_size, NULL) == ESP_ERR_TIMEOUT);
++    assert(!captured && !captured_size && !exclusive_session);
++
++    reset_driver();
++    for (unsigned i = 250; i < 512; ++i)
++        vad_frames[i] = true;
++    assert(kira_audio_capture_followup(6, 8000, &captured, &captured_size, NULL) == ESP_OK);
++    assert(captured_size == 44 + 6 * 32000 && reads > 400 && !exclusive_session);
++    heap_caps_free(captured);
++
++    reset_driver();
++    cancel_capture = true;
++    assert(kira_audio_capture_followup(6, 8000, &captured, &captured_size, NULL) == ESP_ERR_INVALID_STATE);
++    assert(!captured && !captured_size && closes == 1 && !exclusive_session);
++    assert(kira_audio_capture_followup(6, 0, &captured, &captured_size, NULL) == ESP_ERR_INVALID_ARG);
++    assert(kira_audio_capture_followup(6, 8001, &captured, &captured_size, NULL) == ESP_ERR_INVALID_ARG);
+ 
+     reset_driver();
+     uint8_t stream[44 + CHUNK_BYTES * 2] = { 0 };
+--- a/firmware/tests/backend_test.c
++++ b/firmware/tests/backend_test.c
+@@ -161,6 +161,15 @@
+     assert(kira_backend_transcribe(&config, input, sizeof(input), &reply, cancelled) == ESP_OK);
+     assert(!strcmp(reply.reply, "Bonjour") && reply.expect_reply);
+     assert(!reply.home_action_completed);
++    assert(!reply.end_conversation);
++    response("{\"status\":\"success\",\"reply\":\"Thanks\",\"end_conversation\":true}");
++    assert(kira_backend_transcribe(&config, input, sizeof(input), &reply, cancelled) == ESP_OK);
++    assert(reply.end_conversation && !reply.expect_reply);
++    response("{\"status\":\"success\",\"reply\":\"Answer\",\"end_conversation\":false}");
++    assert(kira_backend_transcribe(&config, input, sizeof(input), &reply, cancelled) == ESP_OK);
++    assert(!reply.end_conversation);
++    response("{\"status\":\"success\",\"reply\":\"Answer\",\"end_conversation\":\"true\"}");
++    assert(kira_backend_transcribe(&config, input, sizeof(input), &reply, cancelled) == ESP_ERR_INVALID_RESPONSE);
+     const char* action_responses[] = {
+         "{\"status\":\"success\",\"reply\":\"Done\",\"category\":\"HA\",\"ha_ack\":\"ok\"}",
+         "{\"status\":\"success\",\"reply\":\"Failed\",\"category\":\"HA\",\"ha_ack\":\"error\"}",
+--- a/firmware/tests/voice_shutdown_test.c
++++ b/firmware/tests/voice_shutdown_test.c
+@@ -25,6 +25,9 @@
+ static unsigned captures, settling_ticks, completed_plays, syntheses;
+ static esp_err_t capture_error = ESP_FAIL;
+ static kira_backend_reply_t backend_reply;
++static unsigned followup_captures, transcriptions, dynamic_plays, followup_remaining;
++static esp_err_t synthesis_error = ESP_FAIL, followup_error = ESP_ERR_TIMEOUT;
++static bool close_followup, cancel_followup;
+ void test_log(const char* tag, const char* format, ...) { (void)tag; (void)format; }
+ const char* esp_err_to_name(esp_err_t error) { (void)error; return "test error"; }
+ int64_t esp_timer_get_time(void) { return 1; }
+@@ -70,6 +73,11 @@
+ }
+ esp_err_t kira_audio_play_wav(const uint8_t* wav, size_t bytes, kira_audio_cancel_t cancel)
+ {
++    if (!wav && !bytes)
++    {
++        ++dynamic_plays;
++        return ESP_OK;
++    }
+     assert((wav == thinking_fr_start || wav == thinking_en_start) && bytes == 1 && cancel);
+     ++progress_plays;
+     if (cancel_progress)
+@@ -78,13 +86,38 @@
+ }
+ esp_err_t kira_backend_transcribe(const kira_config_t* settings, const uint8_t* wav, size_t bytes,
+     kira_backend_reply_t* result, kira_backend_cancel_t cancel)
+-{ assert(settings && !wav && !bytes && result && cancel && !cancel()); *result = backend_reply; return ESP_OK; }
++{
++    assert(settings && !wav && !bytes && result && cancel && !cancel());
++    ++transcriptions;
++    *result = backend_reply;
++    if (close_followup && followup_captures)
++        result->end_conversation = true;
++    return ESP_OK;
++}
++esp_err_t kira_audio_capture_followup(unsigned seconds, unsigned wait_ms, uint8_t** wav,
++    size_t* bytes, kira_audio_cancel_t cancel)
++{
++    assert(seconds == 6 && wait_ms == 8000 && cancel && !cancel());
++    assert(state.phase == KIRA_VOICE_LISTENING);
++    ++followup_captures;
++    *wav = NULL;
++    *bytes = 0;
++    if (cancel_followup)
++        cancel_requested = true;
++    if (followup_remaining)
++    {
++        --followup_remaining;
++        return ESP_OK;
++    }
++    return followup_error;
++}
+ esp_err_t kira_backend_transcribe_with_progress(const kira_config_t* settings, const uint8_t* wav, size_t bytes,
+     kira_backend_reply_t* result, kira_backend_cancel_t cancel, kira_backend_progress_callback_t progress)
+ { (void)progress; return kira_backend_transcribe(settings, wav, bytes, result, cancel); }
+ esp_err_t kira_backend_tts(const kira_config_t* settings, const char* text,
+     uint8_t** wav, size_t* bytes, kira_backend_cancel_t cancel)
+-{ assert(settings && text && wav && bytes && cancel && !cancel()); ++syntheses; return ESP_FAIL; }
++{ assert(settings && text && wav && bytes && cancel && !cancel()); ++syntheses;
++  *wav = NULL; *bytes = 0; return synthesis_error; }
+ 
+ int main(void)
+ {
+@@ -177,6 +210,32 @@
+     config.ui_language = KIRA_LANGUAGE_FRENCH;
+     backend_reply.home_action_completed = false;
+     assert(conversation(MANUAL_REQUEST) == ESP_FAIL && completed_plays == 2 && syntheses == 2);
++    synthesis_error = ESP_OK;
++    followup_captures = transcriptions = 0;
++    assert(conversation(MANUAL_REQUEST) == ESP_OK && dynamic_plays == 1);
++    assert(followup_captures == 1 && transcriptions == 1 && state.phase == KIRA_VOICE_IDLE);
++    backend_reply.end_conversation = true;
++    assert(conversation(MANUAL_REQUEST) == ESP_OK && dynamic_plays == 2 && followup_captures == 1);
++    backend_reply.end_conversation = false;
++    followup_captures = transcriptions = 0;
++    followup_remaining = 1;
++    close_followup = true;
++    assert(conversation(MANUAL_REQUEST) == ESP_OK && dynamic_plays == 4);
++    assert(followup_captures == 1 && transcriptions == 2 && !backend_reply.expect_reply);
++    close_followup = false;
++    followup_error = ESP_FAIL;
++    assert(conversation(MANUAL_REQUEST) == ESP_FAIL);
++    cancel_followup = true;
++    assert(conversation(MANUAL_REQUEST) == ESP_OK && cancelled());
++    cancel_followup = cancel_requested = false;
++    followup_error = ESP_ERR_TIMEOUT;
++    followup_remaining = 20;
++    followup_captures = transcriptions = 0;
++    assert(conversation(MANUAL_REQUEST) == ESP_OK);
++    assert(transcriptions == 12 && followup_captures == 11);
++    backend_reply.reply[0] = 0;
++    followup_captures = 0;
++    assert(conversation(MANUAL_REQUEST) == ESP_OK && !followup_captures);
+     puts("Voice shutdown gate: manual/native wake rejection, active cancellation, and failure resume passed.");
+     return 0;
+ }

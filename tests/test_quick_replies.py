@@ -1,0 +1,43 @@
+# Author: Emmanuel COLUSSI
+# Copyright (c) 2026 Emmanuel COLUSSI
+# SPDX-License-Identifier: MIT
+"""Verify exact matching and invalid presentation resources."""
+
+import unittest
+from pathlib import Path
+
+import yaml
+
+from services.quick_replies import QuickReplies, normalize
+
+
+class QuickRepliesTests(unittest.TestCase):
+    def setUp(self):
+        self.data = yaml.safe_load((Path(__file__).parents[1] / "config/lang/fr.yaml").read_text())
+
+    def test_complete_phrases_and_addresses(self):
+        quick = QuickReplies(self.data, ["Kira", "Kyra"])
+        for phrase, expected in [("Hé Kyra, QUI ES-TU ?", "identity"), ("Merci, Kira", "thanks"),
+                                 ("Merci beaucoup !", "thanks"), ("Quelle heure est-il ?", "time")]:
+            self.assertEqual(quick.match(phrase), expected)
+        for phrase in ("Merci mais continue", "Qui es-tu et que sais-tu faire", "Kira", "", "Remercie Camille", "Dis merci à Kira"):
+            self.assertIsNone(quick.match(phrase))
+        self.assertEqual(normalize("HÉ, l’heure !"), "he l heure")
+
+    def test_absent_resources_keep_legacy_routing(self):
+        self.assertIsNone(QuickReplies({}, []).match("Merci"))
+
+    def test_invalid_resources_fail_explicitly(self):
+        for resources in (
+            {"quick_replies": []},
+            {"quick_replies": {"identity": []}},
+            {"quick_replies": {"identity": {"phrases": "invalid"}}},
+            {"quick_replies": {"identity": {"phrases": [False]}}},
+            {"quick_replies": {"identity": {"phrases": [" "]}}},
+            {"quick_replies": {"identity": {"phrases": ["who"], "reply": ""}}},
+            {"quick_replies": {"thanks": {"reply": False}}},
+            {"quick_replies": {"address_prefixes": False}},
+            {"quick_replies": {"address_prefixes": [False]}},
+        ):
+            with self.subTest(resources=resources), self.assertRaises((TypeError, ValueError)):
+                QuickReplies(resources, ["Kira"])

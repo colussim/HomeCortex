@@ -61,6 +61,16 @@ ha_command_question_markers: ["pourquoi", "à ton avis", "faut il", "devrait on"
 ha_lights_on_verbs: ["allume", "allumer", "active", "activer"]
 ha_lights_off_verbs: ["éteins", "eteins", "éteint", "eteint", "eteind", "éteinds", "éteindre", "eteindre", "coupe", "couper", "désactive", "desactive", "désactiver", "desactiver"]
 thinking_response: "Je réfléchis."
+quick_replies:
+  address_prefixes: [hey, hé, salut, bonjour, ok]
+  identity:
+    phrases: ["qui es-tu", "qui est tu", "qui es tu", "tu es qui", "c'est qui toi", "comment tu t'appelles", "comment t'appelles-tu", "quel est ton nom"]
+    reply: "Je suis Kira, ton assistante pour la maison."
+  time:
+    phrases: ["quelle heure est-il", "quelle heure il est", "il est quelle heure", "quelle est l'heure", "quelle heure", "l'heure", "donne-moi l'heure", "donne l'heure", "peux-tu me donner l'heure", "peux-tu me dire l'heure", "tu peux me donner l'heure", "tu peux me dire l'heure"]
+  thanks:
+    phrases: [merci, "merci beaucoup", "je te remercie", "c'est tout merci", "merci c'est tout"]
+    reply: "Avec plaisir."
 ha_uncertain_action_prefixes: ["lune", "l'impe"]
 ha_generic_targets: ["lampe", "lampes", "lumière", "lumières", "volet", "volets", "store", "stores", "prise", "prises", "chauffage", "clim"]
 ha_target_articles: ["le", "la", "les", "l'", "un", "une"]

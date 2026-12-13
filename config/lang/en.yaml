@@ -36,6 +36,16 @@ ha_command_question_markers: ["why", "in your opinion", "should i", "should we",
 ha_lights_on_verbs: ["turn on", "switch on", "activate"]
 ha_lights_off_verbs: ["turn off", "switch off", "deactivate"]
 thinking_response: "Let me think."
+quick_replies:
+  address_prefixes: [hey, hi, hello, ok]
+  identity:
+    phrases: ["who are you", "what is your name", "what's your name", "tell me your name"]
+    reply: "I'm Kira, your home assistant."
+  time:
+    phrases: ["what time is it", "what's the time", "what is the time", "the time", "tell me the time", "give me the time", "can you tell me the time", "could you tell me the time", "what time is it please"]
+  thanks:
+    phrases: [thanks, "thank you", "thanks a lot", "thank you very much", "that's all thanks", "thanks that's all"]
+    reply: "You're welcome."
 ha_uncertain_action_prefixes: ["turn", "switch"]
 ha_generic_targets: ["lamp", "lamps", "light", "lights", "shutter", "shutters", "blind", "blinds", "socket", "sockets", "heating"]
 ha_target_articles: ["the", "a", "an"]

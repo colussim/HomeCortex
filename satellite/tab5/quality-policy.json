@@ -42,9 +42,9 @@
     "maximumNewLinesPercent": 3,
     "semantics": "Compare every first party C and C++ application source and header. Count unique cloned physical lines intersecting added or replaced lines from the committed correction patch. Retain overall native line and token statistics separately. Tests remain in the security scope and are measured separately from application duplication. Files below the minimum token size cannot form a qualifying clone and may not appear in native source counts."
   },
-  "referenceManifest": "satellite/tab5/source-manifest.json",
-  "referencePatch": "satellite/tab5/patches/0001-preserve-root-certificate-lines.patch",
-  "referenceSemantics": "An explicit committed HomeCortex revision archives the original 0.2.36 baseline identities and exact correction patch. The external satellite working tree is identified by hashes and is never labeled as that Git commit.",
+  "referenceManifest": "satellite/tab5/dialogue-source-manifest.json",
+  "referencePatch": "satellite/tab5/patches/0003-add-bounded-dialogue.patch",
+  "referenceSemantics": "An explicit committed HomeCortex revision archives the original 0.2.37 baseline identities and exact dialogue patch. The external satellite working tree is identified by hashes and is never labeled as that Git commit.",
   "evidence": {
     "directory": ".local/reports/tab5-c-quality/runs",
     "retention": "Keep distinct runs, including failed and incomplete results, until explicit operator cleanup.",

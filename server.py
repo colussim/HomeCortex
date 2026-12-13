@@ -38,6 +38,7 @@ from services.home_command_routing import HomeCommandRouting
 from services.inference_profile import text_chat
 from services.inference_progress import notify_inference_started
 from services.information_routing import requires_search
+from services.quick_replies import QuickReplies
 from services.request_scheduler import (
     ExecutionSettings,
     RequestBusy,
@@ -1039,6 +1040,26 @@ def _explicit_memory_response(user_text: str, satellite: dict) -> dict | None:
     return response
 
 
+def _quick_reply_response(user_text: str, satellite: dict) -> dict | None:
+    quick = QuickReplies(LANG._d, PERSONAS.assistant_variants)
+    kind = quick.match(user_text)
+    if kind is None:
+        return None
+    if kind == "time":
+        now = datetime.now()
+        reply = LANG.time_reply(now.hour, now.minute)
+    else:
+        reply = quick.replies[kind]
+    reply = personalize(reply, satellite)
+    identity = satellite["id"]
+    push_memory(identity, "user", user_text)
+    push_memory(identity, "assistant", reply)
+    memory.save_exchange(identity, user_text, reply)
+    response = _make_response(user_text, satellite["room"], reply, "no_action", "SPEECH", False)
+    response["end_conversation"] = kind == "thanks"
+    return response
+
+
 def _process_audio(audio_data: bytes, satellite: dict):
     _src = "💬 Chat" if satellite.get("id") == -1 else "📍 Satellite"
     print(f"\n{_src} from : {satellite['room']} (id={satellite['id']})")
@@ -1063,6 +1084,9 @@ def _process_audio(audio_data: bytes, satellite: dict):
         explicit = _explicit_memory_response(user_text, satellite)
         if explicit is not None:
             return explicit
+        quick = _quick_reply_response(user_text, satellite)
+        if quick is not None:
+            return quick
         logging.getLogger(__name__).info("Voice transcription completed", extra={"characters": len(user_text)})
         memory.track_query(user_text, extra={"room": satellite.get("room", "")})
 
@@ -1579,6 +1603,9 @@ def _run_pipeline(user_text: str, satellite: dict) -> dict:
     explicit = _explicit_memory_response(user_text, satellite)
     if explicit is not None:
         return explicit
+    quick = _quick_reply_response(user_text, satellite)
+    if quick is not None:
+        return quick
 
     memory.track_query(user_text, extra={"room": room})
 

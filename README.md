@@ -195,6 +195,16 @@ silence before generated speech, preserving the original samples and sample
 rate. Its default is zero. Cached provider audio is retained without the added
 silence.
 
+Identity, clock and standalone thanks requests have complete phrase shortcuts in
+the English and French resources. They bypass the language model and speaker
+inference. Clock replies use the current server time on every request. Compound
+requests retain their normal routing. Thanks replies explicitly close the voice
+session. The existing speech cache can reuse fixed replies in the selected voice.
+TAB5 firmware 0.2.38 adds an eight second speech onset window after a spoken
+answer, with a maximum of twelve turns per wake. Silent windows return to local
+wake detection without uploading audio. The firmware correction archive and
+installation instructions are under `satellite/tab5`.
+
 - [Installation and initialization kit](docs/INSTALLATION.md)
 - [Control Plane API and dashboard](docs/CONTROL-PLANE.md)
 - [Release history and changelog](CHANGELOG.md)

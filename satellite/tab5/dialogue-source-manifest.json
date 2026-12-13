@@ -1,0 +1,52 @@
+{
+  "baseline_version": "0.2.37",
+  "candidate_version": "0.2.38",
+  "patch_sha256": "8acc5eb98a00d29e721e91472b73ea11b5d7e8a24a07fbd05fb03328ec3278b2",
+  "files": [
+    {
+      "path": "firmware/CMakeLists.txt",
+      "before_sha256": "cb55abce31a799a755551f3e407a22b060701b64ef60902477e67ceb42f363a6",
+      "after_sha256": "a60f828e3fa0f00a121b24c0191a25a05dd37b2234fa1d46608331c3499d0391"
+    },
+    {
+      "path": "firmware/components/kira_audio/include/kira_audio.h",
+      "before_sha256": "bd54e5ef996e0614711b14722831e861632dfbd90ada8daf1bbac9e35767f871",
+      "after_sha256": "e5e01c136e5ff39d1f7cfc35ab2bbaf86aaefb122029073bde6ea5d5744b0199"
+    },
+    {
+      "path": "firmware/components/kira_audio/kira_audio_session.c",
+      "before_sha256": "5b166f1d0523672811c1e52b5884ec338c7e733185775c8d384f06f97a5a561c",
+      "after_sha256": "352f8572e9c12dfe7383095a31eaad2dceb5ae8df3da38123f64422e4d1891ad"
+    },
+    {
+      "path": "firmware/components/kira_backend/include/kira_backend.h",
+      "before_sha256": "ec1086409fc8176d02bef5fba7b735b0fdcc269720d873df82e9c86d634c3d4f",
+      "after_sha256": "655553f0d9cea351c67f797c1ce3dce23f95ab99482ee1ccde762082f82c15f6"
+    },
+    {
+      "path": "firmware/components/kira_backend/kira_backend.c",
+      "before_sha256": "00defd2b5550fdeaaee570ba09f085842c6e1142e406b39e4c215fcc27c3a15d",
+      "after_sha256": "fe5a740d23acc58db9322aff17ad0bb3e1fca712bc0c148c7f2acd73f8496fdc"
+    },
+    {
+      "path": "firmware/components/kira_voice/kira_voice.c",
+      "before_sha256": "d695f244a760013f9493f20d0a7cec3e53727433ce855c44dc72102516ddbb17",
+      "after_sha256": "ec3d83254a95ddb1f3a1f936c2c0fdf4f91a139239da8ec666606eb7430d29ee"
+    },
+    {
+      "path": "firmware/tests/audio_test.c",
+      "before_sha256": "3d757656dc0480ddc703979beff81cfb4fe35f7bc9e73d90cdcc678bd9339964",
+      "after_sha256": "3561cefea44b76870360be95d02fb1e673682bf71f571dcc796c05c1ede05d38"
+    },
+    {
+      "path": "firmware/tests/backend_test.c",
+      "before_sha256": "56aa9fa07bb1b3da6a367cca7980966d705e0fd7541f2678454c36691ba92261",
+      "after_sha256": "e40a53ad681bba90941ba7f31bd3ec3cfffc2ba6e005483b222fe36ee7526642"
+    },
+    {
+      "path": "firmware/tests/voice_shutdown_test.c",
+      "before_sha256": "095a053398caca3a85711057fcb1c0f71e5ddef875d55be707366f710a2c9594",
+      "after_sha256": "6a417c3c08152d2ffbdec86284cb25174d33e66a70bb604b7e03ca9a2afef01b"
+    }
+  ]
+}
