@@ -128,6 +128,11 @@ voice provider configuration and administrator authentication.
 Personalize the private `prompt_fr.txt` and `prompt_en.txt` before activation.
 The supplied templates contain anonymous owner and family placeholders that the
 model can repeat literally. Keep personal details outside the published source.
+
+Private `family.known_people` entries can declare a `canonical_name` and explicit
+`aliases` for a complete person question subject. Voice and text resolve an
+unambiguous alias through the same existing prompt rule. Partial names and
+conflicting aliases do not create a binding. The recognized text remains intact.
 Prompt and inference configuration changes take effect after a core restart.
 
 Technical charging specification requests select the existing web search path,

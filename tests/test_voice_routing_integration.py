@@ -88,6 +88,22 @@ def load_server():
 
 
 class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_person_aliases_use_one_prompt_answer_for_voice_and_text(self):
+        from services.config_loader import PersonasConfig
+
+        personas = PersonasConfig({'family': {'names': ['camille', 'martin'], 'personal_questions': ['qui est'], 'known_people': [{'canonical_name': 'Camille Martin', 'aliases': ['Camille Martain']}]}})
+        prompt = 'Quand on te demande qui est Camille Martin :\n→ Tu réponds exactement : "Synthetic configured person answer."'
+        with patch.object(self.server, 'PERSONAS', personas), patch.object(self.server, 'SYSTEM_PROMPT_FULL', prompt), patch.object(self.server, '_chat_llm') as model:
+            for path in ('/chat', '/transcribe'):
+                for question in ('Qui est Camille Martin ?', 'Qui est Camille Martain ?'):
+                    response = await self.post_turn(path, question)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.json()['reply'], 'Synthetic configured person answer.')
+                    self.assertEqual(response.json()['heard'], question)
+                    self.assertEqual(response.json()['ha_ack'], 'no_action')
+            model.assert_not_called()
+        self.server.ask_home_assistant.assert_not_called()
+
     async def test_model_runtime_status_requires_the_admin_identity(self):
         self.server.llm.runtime_profile.return_value = {
             'backend': 'ollama', 'model': 'synthetic-model', 'context_size': 32768,

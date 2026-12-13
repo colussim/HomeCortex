@@ -826,9 +826,10 @@ def router_llm(user_text: str, satellite: dict) -> tuple[str, str, bool]:
     now      = datetime.now().strftime("%d/%m/%Y %H:%M")
     sat_id   = satellite["id"]
 
+    person_text = PERSONAS.person_lookup_text(user_text)
     known_reply = (
-        PERSONAS.prompt_person_reply(user_text, SYSTEM_PROMPT_FULL)
-        or PERSONAS.known_person_reply(user_text)
+        PERSONAS.prompt_person_reply(person_text, SYSTEM_PROMPT_FULL)
+        or PERSONAS.known_person_reply(person_text)
     )
     if known_reply:
         print("  ⚡ Bypass known person: deterministic local response")

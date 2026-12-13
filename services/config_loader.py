@@ -546,6 +546,38 @@ class PersonasConfig:
             return self.family_fallback_response
         return ""
 
+    def person_lookup_text(self, text: str) -> str:
+        """Resolve explicit complete subject aliases without guessing a person's identity."""
+        normalized = self._normalize_person_text(text)
+        match = None
+        for question in sorted(self.personal_questions, key=len, reverse=True):
+            pattern = self._normalize_person_text(question)
+            if pattern:
+                match = re.search(r"(?:^| )" + re.escape(pattern) + r" (.+)$", normalized)
+                if match:
+                    break
+        if match is None:
+            return text
+        matches = set()
+        for person in self.known_people:
+            if not isinstance(person, dict):
+                continue
+            canonical = person.get("canonical_name", "")
+            aliases = person.get("aliases", [])
+            if isinstance(aliases, str):
+                aliases = [aliases]
+            if not isinstance(canonical, str) or not canonical.strip() or not isinstance(aliases, list):
+                continue
+            candidate = self._normalize_person_text(canonical)
+            if candidate and any(
+                isinstance(alias, str) and self._normalize_person_text(alias) == match[1]
+                for alias in aliases
+            ):
+                matches.add(candidate)
+        if len(matches) != 1:
+            return text
+        return normalized[:match.start(1)] + next(iter(matches))
+
     def prompt_person_reply(self, text: str, prompt: str) -> str:
         normalized = self._normalize_person_text(text)
         questions = (
