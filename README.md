@@ -350,8 +350,12 @@ memory:
 
 Replace the empty list with the actual registered channel identities before
 enabling. An empty list with capture enabled is rejected. Include the Control
-Plane chat identity when using its authenticated proxy. Defaults keep capture
+Plane chat identity 0 when using its authenticated proxy. The admin token takes
+precedence over a duplicate satellite registration on the text endpoint only. Defaults keep capture
 disabled and existing channels private. Restart the core after changing members.
+
+Configure `family.known_people` aliases even when household identity facts already
+appear in prompts. Prompt text does not enroll a person for memory attribution.
 
 The English and French resource rules recognize direct statements such as
 `I prefer green tea` and `Camille prefers green tea`, using configured household

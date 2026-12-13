@@ -145,6 +145,21 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 store.close()
 
+    async def test_admin_chat_uses_its_own_identity_when_token_is_also_registered(self):
+        self.server.SATELLITES_TABLE["synthetic_admin"] = {"id": 45, "room": "other satellite"}
+        self.server.memory.list_explicit_notes.return_value = ["Synthetic shared memory"]
+        response = await self.client.post('/chat', json={"text": "Qu'as-tu retenu ?"}, headers={"X-Token": "synthetic_admin"})
+        self.assertEqual(response.status_code, 200)
+        self.server.memory.list_explicit_notes.assert_called_once_with(0)
+        self.server.memory.list_explicit_notes.reset_mock()
+        self.server.stt.transcribe.return_value = "Qu'as-tu retenu ?"
+        response = await self.client.post('/transcribe', content=b'synthetic', headers={"X-Token": "synthetic_admin"})
+        self.assertEqual(response.status_code, 200)
+        self.server.memory.list_explicit_notes.assert_called_once_with(45)
+        self.server.memory.list_explicit_notes.reset_mock()
+        self.assertEqual((await self.client.post('/chat', json={"text": "Qu'as-tu retenu ?"}, headers={"X-Token": "invalid"})).status_code, 403)
+        self.server.memory.list_explicit_notes.assert_not_called()
+
     async def test_natural_memory_failures_are_safe_and_never_report_a_save(self):
         from services.explicit_memory import ExplicitMemoryCapacityError
 
@@ -775,7 +790,7 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_configured_admin_can_still_use_chat(self):
         self.server.llm.chat.return_value = {"content": "Synthetic answer", "raw": {}}
-        with self.assertLogs("isolated_voice_server", level="WARNING"):
+        with self.assertNoLogs("isolated_voice_server", level="WARNING"):
             response = await self.client.post(
                 "/chat", json={"text": "Synthetic question"},
                 headers={"X-Token": "synthetic_admin"},

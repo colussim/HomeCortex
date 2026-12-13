@@ -1610,14 +1610,14 @@ async def chat_text(request: Request):
     """
     # ──------------------------- Auth ──-------------------------
     token     = request.headers.get("X-Token", "")
-    satellite = authenticate_satellite(request)
-
+    satellite: dict | None
+    if API_TOKEN and secrets.compare_digest(token.encode("utf-8"), API_TOKEN.encode("utf-8")):
+        satellite = {"id": 0, "room": "chat", "location": "text interface", "is_chat": True}
+    else:
+        satellite = authenticate_satellite(request)
     if satellite is None:
-        if API_TOKEN and secrets.compare_digest(token.encode("utf-8"), API_TOKEN.encode("utf-8")):
-            satellite = {"id": 0, "room": "chat", "location": "text interface", "is_chat": True}
-        else:
-            raise HTTPException(status_code=403,
-                detail="Invalid token. Configure an authorized chat client")
+        raise HTTPException(status_code=403,
+            detail="Invalid token. Configure an authorized chat client")
 
     if satellite.get("is_chat"):
         print(f"💬 Chat connection [{satellite.get('name', 'chat')}] authenticated")
