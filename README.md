@@ -148,6 +148,13 @@ Personalize the private `prompt_fr.txt` and `prompt_en.txt` before activation.
 The supplied templates contain anonymous owner and family placeholders that the
 model can repeat literally. Keep personal details outside the published source.
 
+Named and grouped light commands confirm the expected Home Assistant state
+before returning a completed acknowledgement. A bounded state readback never
+replays the service request. If the request was accepted but its result remains
+unconfirmed, the localized reply says so. Missing conversation results and partial
+failures also cannot default to completion. The HC indicator on TAB5 describes
+HomeCortex health. Its background check is deferred while a conversation is active.
+
 Private `family.known_people` entries can declare a `canonical_name` and explicit
 `aliases` for a complete person question subject. Voice and text resolve an
 unambiguous alias through the same existing prompt rule. Partial names and

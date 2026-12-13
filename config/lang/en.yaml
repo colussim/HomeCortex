@@ -602,3 +602,5 @@ voice_conversation_instruction: Answer like a spoken conversation, with familiar
   wording. Follow the conversation and interpret brief replies in their context. Ask one short question
   only when clarification is necessary. Do not announce that you are thinking. Invent neither lived
   experiences nor certainty.
+
+ha_action_unconfirmed: "I sent the command, but I could not confirm the state change."

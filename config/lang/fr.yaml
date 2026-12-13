@@ -742,3 +742,5 @@ voice_conversation_instruction: Réponds comme dans un échange oral, avec un tu
   de document. Tiens compte de la conversation et comprends les réponses brèves dans leur contexte.
   Pose une question courte seulement si une précision est nécessaire. N'annonce pas que tu réfléchis.
   N'invente ni expérience vécue ni certitude.
+
+ha_action_unconfirmed: "J'ai envoyé la commande, mais je n'ai pas pu confirmer le changement d'état."

@@ -81,6 +81,16 @@ def load_server():
         "synthetic_one": {"id": -1001, "room": "diagnostic", "location": "test"},
         "synthetic_two": {"id": -1002, "room": "diagnostic", "location": "test"},
     }
+    def state_response(url, **_kwargs):
+        entity = url.rsplit("/", 1)[-1]
+        service = server.requests.post.call_args.args[0].rsplit("/", 1)[-1]
+        state = "on" if service == "turn_on" else "off"
+        response = MagicMock(status_code=200)
+        response.__enter__.return_value = response
+        response.raw.read.return_value = json.dumps({"entity_id": entity, "state": state}).encode()
+        return response
+    server.requests.get.side_effect = state_response
+    server.requests.RequestException = RuntimeError
     server.original_ask_home_assistant = server.ask_home_assistant
     server.ask_home_assistant = Mock(
         return_value={"success": True, "speech": "Synthetic completed command"}
@@ -152,6 +162,49 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 result = await self.post_turn("/transcribe", phrase)
                 self.assertTrue(result.json()["end_conversation"])
         self.server.llm.chat.assert_not_called()
+
+    async def test_accepted_light_request_without_observed_change_is_not_completed(self):
+        from services.ha_confirmation import confirm_states
+
+        self.server.ask_home_assistant = self.server.original_ask_home_assistant
+        self.server.HA_ALIAS_MAP = {"lampe pilote": "light.pilot"}
+        self.server.stt.transcribe.return_value = "Allume lampe pilote"
+        response = MagicMock(status_code=200)
+        response.__enter__.return_value = response
+        self.server.requests.post.return_value = response
+        unchanged = MagicMock(status_code=200)
+        unchanged.__enter__.return_value = unchanged
+        unchanged.raw.read.return_value = b'{"entity_id":"light.pilot","state":"off"}'
+        self.server.requests.get.side_effect = None
+        self.server.requests.get.return_value = unchanged
+        with patch.object(self.server, "confirm_states", side_effect=lambda entities, expected, read: confirm_states(entities, expected, read, timeout=0.005)):
+            for path in ("/transcribe", "/chat"):
+                self.server.requests.post.reset_mock()
+                result = await self.post_turn(path, "Allume lampe pilote")
+                self.assertEqual(result.json()["ha_ack"], "error")
+                self.assertEqual(result.json()["reply"], self.server.LANG._d["ha_action_unconfirmed"])
+                self.server.requests.post.assert_called_once()
+        self.server.llm.chat.assert_not_called()
+
+    async def test_state_confirmation_rejects_invalid_or_mismatched_payloads(self):
+        response = MagicMock(status_code=200)
+        response.__enter__.return_value = response
+        self.server.requests.get.side_effect = None
+        self.server.requests.get.return_value = response
+        for body in (b'[]', b'{}', b'{"entity_id":"light.other","state":"on"}', b'{"entity_id":"light.pilot","state":"unavailable"}', b'{"entity_id":"light.pilot","state":[]}', b'not json', b'x' * 65537):
+            response.raw.read.return_value = body
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertIsNone(self.server._ha_observed_state("light.pilot", 0.1))
+        response.status_code = 503
+        self.assertIsNone(self.server._ha_observed_state("light.pilot", 0.1))
+        self.server.requests.get.side_effect = RuntimeError("private detail")
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertIsNone(self.server._ha_observed_state("light.pilot", 0.1))
+        self.assertTrue(self.server.requests.get.call_args.kwargs["verify"])
+        self.assertFalse(self.server.requests.get.call_args.kwargs["allow_redirects"])
+        self.assertTrue(self.server.requests.get.call_args.kwargs["stream"])
+        self.assertFalse(self.server._control_light_entities(["light.pilot"], "invalid")["success"])
+        self.assertFalse(self.server._control_light_entities(["script.invalid"], "turn_on")["success"])
 
     async def test_personalized_identity_preserves_synthesis_instead_of_local_cue(self):
         response = self.server._quick_reply_response("Qui es-tu ?", {"id": -1001, "room": "diagnostic", "speaker": "Synthetic"})

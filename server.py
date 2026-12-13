@@ -34,6 +34,7 @@ from services.conversation_context import ConversationContext
 from services.conversation_memory import ConversationMemory
 from services.diagnostics import report_failure
 from services.explicit_memory import ExplicitMemoryCapacityError, MemoryCommands
+from services.ha_confirmation import confirm_states, conversation_action_result
 from services.home_assistant_tls import request_options as ha_request_options
 from services.home_command_routing import HomeCommandRouting
 from services.inference_profile import is_text_chat, spoken_summary, text_chat
@@ -567,41 +568,63 @@ def normalize_for_ha(text: str, room: str = "") -> str:
     return text
 
 
-def _control_room_lights(text: str) -> dict | None:
-    command = HOME_COMMAND_ROUTING.room_light_command(text, ROOM_LIGHT_GROUPS)
-    if command is None:
-        return None
-    service, room = command
-    entity_ids = ROOM_LIGHT_GROUPS[room]
-    import re
+def _ha_observed_state(entity_id: str, timeout: float) -> str | None:
+    url = f"{HA_URL}/states/{entity_id}"
+    try:
+        with requests.get(
+            url, headers={"Authorization": f"Bearer {HA_TOKEN}"}, timeout=timeout,
+            stream=True, **ha_request_options(url, KIRA.ha_ca_bundle),
+        ) as response:
+            if response.status_code != 200:
+                return None
+            body = response.raw.read(65537, decode_content=True)
+            if len(body) > 65536:
+                return None
+            data = json.loads(body)
+            if isinstance(data, dict) and data.get("entity_id") == entity_id and data.get("state") in {"on", "off"}:
+                return data["state"]
+    except (requests.RequestException, OSError, ValueError, TypeError):
+        logging.getLogger(__name__).warning("Home Assistant state confirmation failed")
+    return None
 
-    if not isinstance(entity_ids, (list, tuple)) or not entity_ids or any(
+
+def _control_light_entities(entity_ids: list[str], service: str) -> dict:
+    if service not in {"turn_on", "turn_off"} or not isinstance(entity_ids, (list, tuple)) or not 0 < len(entity_ids) <= 64 or any(
         not isinstance(entity_id, str)
         or re.fullmatch(r"(?:light|switch)\.[a-z0-9_]+", entity_id) is None
         for entity_id in entity_ids
     ):
         return {"success": False, "speech": HOME_COMMAND_ROUTING.action_failed_reply}
-    success = True
+    accepted = True
     for entity_id in dict.fromkeys(entity_ids):
         domain = entity_id.split(".")[0]
-        service_url = f"{HA_URL}/services/{domain}/{service}"
+        url = f"{HA_URL}/services/{domain}/{service}"
         try:
             with requests.post(
-                service_url,
-                headers={"Authorization": f"Bearer {HA_TOKEN}", "Content-Type": "application/json"},
+                url, headers={"Authorization": f"Bearer {HA_TOKEN}", "Content-Type": "application/json"},
                 json={"entity_id": entity_id}, timeout=3,
-                **ha_request_options(service_url, KIRA.ha_ca_bundle),
+                **ha_request_options(url, KIRA.ha_ca_bundle),
             ) as response:
                 if response.status_code not in (200, 201):
-                    success = False
+                    accepted = False
         except requests.RequestException:
-            logging.getLogger(__name__).warning("Room light command request failed")
-            success = False
+            logging.getLogger(__name__).warning("Light service request failed")
+            accepted = False
+    if not accepted:
+        return {"success": False, "speech": HOME_COMMAND_ROUTING.action_failed_reply}
+    confirmed = confirm_states(entity_ids, "on" if service == "turn_on" else "off", _ha_observed_state)
     return {
-        "success": success,
-        "speech": HOME_COMMAND_ROUTING.action_completed_reply if success
-        else HOME_COMMAND_ROUTING.action_failed_reply,
+        "success": confirmed,
+        "speech": HOME_COMMAND_ROUTING.action_completed_reply if confirmed else LANG._d["ha_action_unconfirmed"],
     }
+
+
+def _control_room_lights(text: str) -> dict | None:
+    command = HOME_COMMAND_ROUTING.room_light_command(text, ROOM_LIGHT_GROUPS)
+    if command is None:
+        return None
+    service, room = command
+    return _control_light_entities(ROOM_LIGHT_GROUPS[room], service)
 
 
 def ask_home_assistant(text: str, room: str) -> dict:
@@ -625,22 +648,7 @@ def ask_home_assistant(text: str, room: str) -> dict:
     named_command = HOME_COMMAND_ROUTING.named_light_command(text, HA_ALIAS_MAP)
     if named_command is not None:
         service, entity_id = named_command
-        service_url = f"{HA_URL}/services/light/{service}"
-        try:
-            with requests.post(
-                service_url, headers=headers,
-                json={"entity_id": entity_id}, timeout=3,
-                **ha_request_options(service_url, KIRA.ha_ca_bundle),
-            ) as response:
-                success = response.status_code in (200, 201)
-        except requests.RequestException:
-            logging.getLogger(__name__).warning("Named light command request failed")
-            success = False
-        return {
-            "success": success,
-            "speech": HOME_COMMAND_ROUTING.action_completed_reply if success
-            else HOME_COMMAND_ROUTING.action_failed_reply,
-        }
+        return _control_light_entities([entity_id], service)
 
     import re
 
@@ -663,11 +671,10 @@ def ask_home_assistant(text: str, room: str) -> dict:
         if r.status_code != 200:
             print(f"DEBUG HA : Code {r.status_code} - {r.text}")
             return {"success": False, "speech": f"Erreur HA {r.status_code}"}
-        response_obj = r.json().get("response", {})
-        speech  = response_obj.get("speech", {}).get("plain", {}).get("speech", "Fait.")
-        success = response_obj.get("response_type", "") not in ("error", "failed")
+        success, speech = conversation_action_result(r.json())
+        speech = speech or (HOME_COMMAND_ROUTING.action_completed_reply if success else LANG._d["ha_action_unconfirmed"])
         if not success:
-            print(f"DEBUG HA : response_type={response_obj.get('response_type')} | speech='{speech}'")
+            logging.getLogger(__name__).warning("Home Assistant did not confirm the requested action")
             # HA cannot resolve → try with "all" to target the group
             if HOME_COMMAND_ROUTING.is_generic_command(text) and (
                 "plusieurs" in speech.lower() or "ambig" in speech.lower()
@@ -679,9 +686,8 @@ def ask_home_assistant(text: str, room: str) -> dict:
                                        json={"text": retry_text, "language": "fr"},
                                        timeout=5, **ha_request_options(url, KIRA.ha_ca_bundle))
                     if r2.status_code == 200:
-                        resp2 = r2.json().get("response", {})
-                        speech2  = resp2.get("speech", {}).get("plain", {}).get("speech", speech)
-                        success2 = resp2.get("response_type", "") not in ("error", "failed")
+                        success2, speech2 = conversation_action_result(r2.json())
+                        speech2 = speech2 or LANG._d["ha_action_unconfirmed"]
                         if success2:
                             print(f"  HA retry OK : {retry_text}")
                             return {"success": True, "speech": speech2}
