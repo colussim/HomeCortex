@@ -104,5 +104,13 @@
       "retention": "Distinct runs remain until explicit operator cleanup. No automatic publication."
     },
     "projectGate": "This profile evaluates Python separately. A Python result does not establish the Go or complete project Quality Gate."
+  },
+  "tab5": {
+    "profile": "tab5-c-security-and-duplication",
+    "policy": "satellite/tab5/quality-policy.json",
+    "command": "make quality-tab5 TAB5_SOURCE=<satellite source> QUALITY_BASE_REF=<committed correction archive>",
+    "scope": "First party external firmware C and C++ application, headers and native security tests. New duplication is evaluated separately from test fixtures.",
+    "evidence": ".local/reports/tab5-c-quality/runs",
+    "projectGate": "This completes the qualified native security and duplication profile. It does not establish a complete vulnerability audit, third party dependency audit or physical installation acceptance."
   }
 }

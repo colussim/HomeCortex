@@ -49,11 +49,58 @@ cycle and compare root certificate bytes through verified web access when needed
 Rollback restores the previous application at the same offset and retains stored
 settings. The older form can reintroduce the defect.
 
-## Verification scope
+## Native security and duplication qualification
 
-Local evidence is retained outside Git under .local/reports/tab5-root-ca-fix.
-The host suite, real LVGL checks and ESP-IDF build qualify this scoped change.
-The HomeCortex OpenGrep rules cover their documented Go and web patterns. They do
-not establish C security coverage or a complete firmware Quality Gate. Review of
-the modified field confirms that TLS configuration, authentication and bounded
-input limits retain their existing behavior.
+The versioned [native policy](quality-policy.json) defines the complete first
+party C and C++ scope, explicit alert classifications, tool pins and a maximum
+of 3 percent duplication on changed application lines. It scans application,
+headers and native tests for security patterns. Duplication compares the entire
+application, including unchanged files and headers, before intersecting clone
+ranges with added or replaced physical lines. Native tests are outside application
+duplication measurements and remain inside the security scope.
+
+Prepare the existing isolated Python 3.14 verification environment from
+requirements/python-quality.lock, install the locked web tooling for jscpd, and
+place the project pinned OpenGrep on PATH. Run from HomeCortex:
+
+```sh
+make quality-tab5 PYTHON=.venv/bin/python TAB5_SOURCE=/path/to/AI-Voice-Satellite QUALITY_BASE_REF=73e3ff67dd5b9666b5dc609471c9f262a8399545
+```
+
+The reference is the committed archive of the 0.2.36 baseline identities and
+correction patch. It is not presented as a clean Git revision of the external
+firmware. The runner verifies corrected file hashes, records the external source
+snapshot, checks TLS compilation flags, qualifies all security and duplication
+fixtures, rejects scanner errors and findings including ignored findings, then
+measures new duplication. Missing sources, invalid results, changed inputs or
+missing native fixture evidence produce an incomplete result. Findings cannot be
+waived and no threshold override is exposed.
+
+The [native fixture declaration patch](patches/0002-use-portable-native-progress-fixtures.patch)
+and its [source identities](quality-source-manifest.json) make the existing
+voice shutdown test readable by the native parser. Apply it with the same exact
+baseline hash check and `git apply --unidiff-zero` procedure. It defines the
+already declared progress symbols directly, preserving the existing assembler
+symbol names and native host behavior. Firmware runtime code is unchanged.
+
+The six security rules cover direct peer and hostname verification bypasses,
+cleartext client transport, unbounded formatting, shell execution and direct
+credential logging. Every rule has positive and negative C and C++ fixtures.
+The initializer fixtures also reject unrelated numeric initializations, which
+must not be classified as hostname verification bypasses. Native duplication
+fixtures require positive C and C++ clone pairs and separate negative C/header
+fixtures with the same tokenizer settings used on the application.
+
+Reports remain local under .local/reports/tab5-c-quality/runs. Every run retains
+its source and tooling identities, comparison archive, raw analyzer outputs and
+gate result. Failed and incomplete evidence is retained. No upload or automatic
+cleanup is enabled. The Python verifier is itself qualified by the existing
+Python profile and its unit tests, including malformed and stale evidence cases.
+
+This completes a bounded native source security and duplication profile. It is
+not a complete vulnerability audit, third party dependency audit or physical
+installation acceptance. Dynamic aliases, indirect configuration, memory
+ownership and authorization behavior require their corresponding reviews.
+An analyzer alert does not establish a confirmed vulnerability. Existing native
+sanitizer tests, real LVGL regression, compiler analysis, new line coverage and
+ESP-IDF build remain separate evidence for the delivered application.

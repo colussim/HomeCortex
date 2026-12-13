@@ -183,6 +183,17 @@ def execute(
     return result
 
 
+def scanner_environment(directory: Path) -> dict[str, str]:
+    return {
+        **os.environ,
+        "SEMGREP_LOG_FILE": str(directory / "scanner.log"),
+        "SEMGREP_SETTINGS_FILE": str(directory / "settings.yml"),
+        "SEMGREP_SEND_METRICS": "off",
+        "SEMGREP_ENABLE_VERSION_CHECK": "0",
+        "OPENGREP_ENABLE_VERSION_CHECK": "0",
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--test", action="store_true")
@@ -196,14 +207,7 @@ def main() -> int:
         "mode": "fixtures" if options.test else "scan",
         "status": "incomplete",
     }
-    environment = {
-        **os.environ,
-        "SEMGREP_LOG_FILE": str(directory / "scanner.log"),
-        "SEMGREP_SETTINGS_FILE": str(directory / "settings.yml"),
-        "SEMGREP_SEND_METRICS": "off",
-        "SEMGREP_ENABLE_VERSION_CHECK": "0",
-        "OPENGREP_ENABLE_VERSION_CHECK": "0",
-    }
+    environment = scanner_environment(directory)
     try:
         validate_environment(policy)
         validate_rules(policy)

@@ -55,3 +55,8 @@ test-sast-go:
 
 sast-go:
 	node scripts/check-go-sast.mjs
+
+.PHONY: quality-tab5
+
+quality-tab5:
+	$(PYTHON) scripts/tab5_quality.py --source "$(TAB5_SOURCE)" --reference "$(QUALITY_BASE_REF)"

@@ -1,0 +1,86 @@
+rules:
+  - id: c.no-disabled-peer-verification
+    languages: [c, cpp]
+    severity: ERROR
+    message: Preserve peer certificate verification on TLS clients.
+    metadata:
+      category: security
+      classification: tls-verification-alert
+    pattern-either:
+      - pattern: mbedtls_ssl_conf_authmode(..., MBEDTLS_SSL_VERIFY_NONE)
+      - pattern: SSL_set_verify(..., SSL_VERIFY_NONE, ...)
+      - pattern: curl_easy_setopt(..., CURLOPT_SSL_VERIFYPEER, 0)
+  - id: c.no-skipped-hostname-verification
+    languages: [c, cpp]
+    severity: ERROR
+    message: Preserve server hostname verification on TLS clients.
+    metadata:
+      category: security
+      classification: hostname-verification-alert
+    pattern-either:
+      - pattern: $OPTIONS.skip_cert_common_name_check = true
+      - pattern: $OPTIONS.skip_cert_common_name_check = 1
+      - pattern: $OPTIONS->skip_cert_common_name_check = true
+      - pattern: $OPTIONS->skip_cert_common_name_check = 1
+      - patterns:
+          - pattern: '$TYPE $OPTIONS = { ..., .skip_cert_common_name_check = true, ... };'
+          - pattern-regex: '\.skip_cert_common_name_check\s*=\s*(true|1)\b'
+      - patterns:
+          - pattern: '$TYPE $OPTIONS = { ..., .skip_cert_common_name_check = 1, ... };'
+          - pattern-regex: '\.skip_cert_common_name_check\s*=\s*(true|1)\b'
+      - pattern: $OPTIONS.skip_common_name = true
+      - pattern: $OPTIONS.skip_common_name = 1
+      - patterns:
+          - pattern: '$TYPE $OPTIONS = { ..., .skip_common_name = true, ... };'
+          - pattern-regex: '\.skip_common_name\s*=\s*(true|1)\b'
+      - pattern: curl_easy_setopt(..., CURLOPT_SSL_VERIFYHOST, 0)
+  - id: c.no-cleartext-http-client
+    languages: [c, cpp]
+    severity: ERROR
+    message: Use the SSL transport for backend HTTP clients.
+    metadata:
+      category: security
+      classification: cleartext-transport-alert
+    pattern-either:
+      - pattern: $OPTIONS.transport_type = HTTP_TRANSPORT_OVER_TCP
+      - pattern: $OPTIONS->transport_type = HTTP_TRANSPORT_OVER_TCP
+      - pattern: '$TYPE $OPTIONS = { ..., .transport_type = HTTP_TRANSPORT_OVER_TCP, ... };'
+  - id: c.no-unbounded-formatting
+    languages: [c, cpp]
+    severity: ERROR
+    message: Use an explicit destination bound when reading or formatting text.
+    metadata:
+      category: security
+      classification: memory-boundary-alert
+    pattern-either:
+      - pattern: gets(...)
+      - pattern: sprintf(...)
+      - pattern: vsprintf(...)
+  - id: c.no-shell-execution
+    languages: [c, cpp]
+    severity: ERROR
+    message: Review shell command execution before accepting external text.
+    metadata:
+      category: security
+      classification: shell-execution-alert
+    pattern-either:
+      - pattern: system(...)
+      - pattern: popen(...)
+  - id: c.no-secret-logging
+    languages: [c, cpp]
+    severity: ERROR
+    message: Keep runtime credentials outside diagnostic logs.
+    metadata:
+      category: security
+      classification: credential-disclosure-alert
+    patterns:
+      - pattern-either:
+          - pattern: $LOG(..., $CONFIG->$SECRET, ...)
+          - pattern: $LOG(..., $CONFIG.$SECRET, ...)
+          - pattern: $LOG(..., $SECRET, ...)
+      - metavariable-regex:
+          metavariable: $LOG
+          regex: '^ESP_LOG[EWIDV]$'
+      - metavariable-regex:
+          metavariable: $SECRET
+          regex: '^(satellite_token|wifi_password|private_key|token|cookie|password)$'

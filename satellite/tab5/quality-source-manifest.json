@@ -1,0 +1,13 @@
+{
+  "baseline_version": "0.2.37",
+  "corrected_version": "0.2.37",
+  "scope": "Native test declarations only. Firmware runtime code is unchanged.",
+  "patch_sha256": "d79ed74933a2ee7df2f667af76be6ddd310b0173095bc5f846c6f5d0cd0c730b",
+  "files": [
+    {
+      "path": "firmware/tests/voice_shutdown_test.c",
+      "before_sha256": "760e56369056dcd12b4cc830eb31522338cf973edc723c9775b5118e10ca5639",
+      "after_sha256": "095a053398caca3a85711057fcb1c0f71e5ddef875d55be707366f710a2c9594"
+    }
+  ]
+}

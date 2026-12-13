@@ -1,0 +1,8 @@
+diff --git a/firmware/tests/voice_shutdown_test.c b/firmware/tests/voice_shutdown_test.c
+--- a/firmware/tests/voice_shutdown_test.c
++++ b/firmware/tests/voice_shutdown_test.c
+@@ -17,2 +17,2 @@
+-const uint8_t progress_fr[] __asm__("_binary_thinking_fr_wav_start") = { 1 };
+-const uint8_t progress_en[] __asm__("_binary_thinking_en_wav_start") = { 2 };
++const uint8_t thinking_fr_start[] = { 1 };
++const uint8_t thinking_en_start[] = { 2 };
