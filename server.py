@@ -849,20 +849,22 @@ def router_llm(user_text: str, satellite: dict) -> tuple[str, str, bool]:
     search_required = "web_search" in SERVICES_DYNAMIQUES and requires_search(user_text, LANG._d)
     protected = [*PERSONAS.family_names, *HA_ALIAS_MAP, *HA_ROOMS, *HOME_COMMAND_ROUTING.actions]
     if KIRA.response_reuse_enabled and not search_required and reuse.eligible(user_text, protected):
-        key = reuse.key(user_text, history, {
+        key = reuse.key(user_text, {
             "identity": sat_id, "room": satellite["room"],
             "location": satellite.get("location", satellite["room"]),
             "speaker": satellite.get("speaker", ""), "language": LANG.language,
             "text_chat": is_text_chat(), "date": now.split(" ", 1)[0],
             "prompt": CONVERSATION_CONTEXT.static_prefix,
             "voice_style": LANG._d.get("voice_conversation_instruction", ""),
-            "memory": memory_context, "model": KIRA._d.get("llm", {}),
+            "memory": memory.build_factual_memory_context(sat_id),
+            "model": KIRA._d.get("llm", {}),
         })
         cached = reuse.lookup(sat_id, key)
         if cached is not None:
             push_memory(sat_id, "user", user_text)
             push_memory(sat_id, "assistant", cached)
             memory.save_exchange(sat_id, user_text, cached)
+            reuse.confirm_reuse(sat_id, key)
             return "SPEECH", cached, False
     messages = CONVERSATION_CONTEXT.messages(
         user_text=user_text, satellite=satellite, history=history,
@@ -899,11 +901,11 @@ def router_llm(user_text: str, satellite: dict) -> tuple[str, str, bool]:
         return "HA", "", False
 
     expects_reply = detect_expect_reply(reply)
-    if key is not None and not expects_reply:
-        reuse.remember(sat_id, key, reply)
     push_memory(sat_id, "user",      user_text)
     push_memory(sat_id, "assistant", reply)
     memory.save_exchange(sat_id, user_text, reply)
+    if key is not None and not expects_reply:
+        reuse.remember(sat_id, key, reply)
     return "SPEECH", reply, expects_reply
 
 

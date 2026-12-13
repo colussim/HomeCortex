@@ -117,7 +117,9 @@ The server owns conversation context and oral presentation in both languages.
 `conversation.response_reuse_enabled: true` retains eligible direct knowledge
 answers for 24 hours, at most 32 per authenticated identity. A normalized repeat
 with the same relevant context can skip inference. Corrections, changed memory,
-speakers, rooms and presentation change the key. Actions, current device state,
+speakers, rooms and presentation change the key. A durable history cursor rejects
+reuse after any intervening exchange. History retention and usage counters do not
+invalidate an immediate repeat. Actions, current device state,
 time, weather, search and tool results are excluded. Cached model output does
 not become verified memory. Clearing conversation history clears this cache.
 The existing TTS cache remains separate. `conversation.progress_delay_seconds`

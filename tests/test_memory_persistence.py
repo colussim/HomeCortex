@@ -58,7 +58,7 @@ class MemoryPersistenceTests(unittest.TestCase):
         self.memory.close()
         self.memory.init()
         versions = self.memory._conn.execute("SELECT version FROM homecortex_memory_migrations").fetchall()
-        self.assertEqual([row[0] for row in versions], [1, 2])
+        self.assertEqual([row[0] for row in versions], [1, 2, 3])
         self.assertEqual(self.memory.list_explicit_notes(1), ["Private note"])
         self.assertEqual(self.memory.get_facts(), ["Legacy fact"])
 

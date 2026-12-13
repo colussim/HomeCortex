@@ -146,6 +146,8 @@ def init():
             migration = Path(__file__).parent / "migrations/0001_explicit_notes.sql"
             connection.executescript(migration.read_text(encoding="utf-8"))
             connection.executescript((Path(__file__).parent / "migrations/0002_answer_reuse.sql").read_text(encoding="utf-8"))
+            if connection.execute("SELECT 1 FROM homecortex_memory_migrations WHERE version=3").fetchone() is None:
+                connection.executescript((Path(__file__).parent / "migrations/0003_answer_continuity.sql").read_text(encoding="utf-8"))
             connection.commit()
         except (sqlite3.Error, OSError, UnicodeError):
             connection.close()
@@ -341,9 +343,11 @@ def _answer_key(identity: int, key: str, timestamp: float) -> None:
 def get_reusable_answer(identity: int, key: str, now: float) -> str | None:
     _answer_key(identity, key, now)
     with _database() as connection:
+        # Retention removes old rows without changing the latest exchange identity.
         row = connection.execute(
-            "SELECT answer FROM reusable_answers WHERE satellite_id=? AND context_key=? AND expires>?",
-            (identity, key, now),
+            "SELECT answer FROM reusable_answers WHERE satellite_id=? AND context_key=? AND expires>? "
+            "AND history_cursor=(SELECT COALESCE(MAX(id),0) FROM history WHERE satellite_id=?)",
+            (identity, key, now, identity),
         ).fetchone()
     return row["answer"] if row else None
 
@@ -354,9 +358,11 @@ def save_reusable_answer(identity: int, key: str, answer: str, expires: float) -
         raise ValueError("Reusable answer content is invalid")
     with _database() as connection:
         connection.execute(
-            "INSERT INTO reusable_answers(satellite_id,context_key,answer,expires) VALUES (?,?,?,?) "
-            "ON CONFLICT(satellite_id,context_key) DO UPDATE SET answer=excluded.answer,expires=excluded.expires",
-            (identity, key, answer, expires),
+            "INSERT INTO reusable_answers(satellite_id,context_key,answer,expires,history_cursor) "
+            "VALUES (?,?,?,?,(SELECT COALESCE(MAX(id),0) FROM history WHERE satellite_id=?)) "
+            "ON CONFLICT(satellite_id,context_key) DO UPDATE SET "
+            "answer=excluded.answer,expires=excluded.expires,history_cursor=excluded.history_cursor",
+            (identity, key, answer, expires, identity),
         )
         connection.execute(
             "DELETE FROM reusable_answers WHERE satellite_id=? AND context_key NOT IN "
@@ -364,6 +370,16 @@ def save_reusable_answer(identity: int, key: str, answer: str, expires: float) -
             (identity, identity),
         )
         connection.execute("DELETE FROM reusable_answers WHERE expires<=?", (expires - 86400,))
+
+
+def advance_reusable_answer(identity: int, key: str) -> None:
+    _answer_key(identity, key, 0)
+    with _database() as connection:
+        connection.execute(
+            "UPDATE reusable_answers SET history_cursor=(SELECT COALESCE(MAX(id),0) FROM history WHERE satellite_id=?) "
+            "WHERE satellite_id=? AND context_key=?",
+            (identity, identity, key),
+        )
 
 
 def clear_history(satellite_id: int):
@@ -541,6 +557,14 @@ def build_adaptive_context() -> str:
 
 
 def build_memory_context(satellite_id: int | None = None) -> str:
+    return _build_memory_context(satellite_id, include_adaptive=True)
+
+
+def build_factual_memory_context(satellite_id: int) -> str:
+    return _build_memory_context(satellite_id, include_adaptive=False)
+
+
+def _build_memory_context(satellite_id: int | None, *, include_adaptive: bool) -> str:
     """Include recent notes only for their identity and exclude unverified model facts."""
     lang = _get_lang()
     parts = []
@@ -559,7 +583,7 @@ def build_memory_context(satellite_id: int | None = None) -> str:
             lines = "\n".join(f"- {f}" for f in facts[:15])
             parts.append(f"{header}\n{lines}")
 
-    adaptive = build_adaptive_context()
+    adaptive = build_adaptive_context() if include_adaptive else ""
     if adaptive.strip():
         parts.append(adaptive.strip())
 

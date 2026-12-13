@@ -77,30 +77,12 @@ class AnswerReuseTests(unittest.TestCase):
             with self.assertRaises((ValueError, TypeError)):
                 AnswerReuse(self.store, {"response_reuse": value})
 
-    def test_only_the_same_question_pairs_are_removed_from_the_context_anchor(self):
+    def test_question_normalization_and_semantic_context_are_bound_to_the_key(self):
         question = "Pourquoi le ciel est bleu ?"
-        history = [
-            {"role": "user", "content": "Use simple words"},
-            {"role": "assistant", "content": "Agreed"},
-        ]
         context = {"speaker": "synthetic", "language": "fr"}
-        key = self.reuse.key(question, history, context)
+        key = self.reuse.key(question, context)
         self.assertEqual(len(key), 64)
-        repeated = history + [
-            {"role": "user", "content": question},
-            {"role": "assistant", "content": "Earlier answer"},
-        ]
-        self.assertEqual(
-            key, self.reuse.key("POURQUOI LE CIEL EST BLEU!", repeated, context)
-        )
-        for addition in (
-            [{"role": "user", "content": "Explain with more detail"}],
-            [{"role": "user", "content": question}],
-            [{"role": "assistant", "content": question}],
-        ):
-            self.assertNotEqual(
-                key, self.reuse.key(question, repeated + addition, context)
-            )
+        self.assertEqual(key, self.reuse.key("POURQUOI LE CIEL EST BLEU!", context))
         for value in (
             {"speaker": "other"},
             {"room": "other"},
@@ -108,8 +90,13 @@ class AnswerReuseTests(unittest.TestCase):
             {"language": "en"},
             {"text_chat": True},
         ):
-            self.assertNotEqual(key, self.reuse.key(question, history, context | value))
-        self.assertEqual(history[0]["content"], "Use simple words")
+            self.assertNotEqual(key, self.reuse.key(question, context | value))
+        self.store.advance_reusable_answer.side_effect = sqlite3.OperationalError(
+            "private detail"
+        )
+        with self.assertLogs("services.answer_reuse", level="WARNING") as logs:
+            self.reuse.confirm_reuse(1, key)
+        self.assertNotIn("private detail", str(logs.output))
 
     def test_answers_exclude_empty_oversized_uncertain_and_clarifying_responses(self):
         for language, failures in (
@@ -200,6 +187,48 @@ class DurableAnswerTests(unittest.TestCase):
         self.assertIsNone(self.memory.get_reusable_answer(1, key, self.now))
         self.assertEqual(
             self.memory.get_reusable_answer(2, key, self.now), "Separate identity"
+        )
+
+    def test_full_history_rollover_and_intervening_turns_preserve_continuity(self):
+        key = self.key("question")
+        for index in range(5):
+            self.memory.save_exchange(1, str(index), "Earlier answer")
+        self.memory.save_exchange(1, "Knowledge question", "Knowledge answer")
+        self.memory.save_reusable_answer(1, key, "Knowledge answer", self.now + 86400)
+        for _ in range(5):
+            self.assertEqual(
+                self.memory.get_reusable_answer(1, key, self.now), "Knowledge answer"
+            )
+            self.memory.save_exchange(1, "Knowledge question", "Knowledge answer")
+            self.memory.advance_reusable_answer(1, key)
+        self.memory.close()
+        self.memory.init()
+        self.assertEqual(
+            self.memory.get_reusable_answer(1, key, self.now), "Knowledge answer"
+        )
+        self.memory.save_exchange(1, "Correction", "Updated answer")
+        self.assertIsNone(self.memory.get_reusable_answer(1, key, self.now))
+        self.memory.advance_reusable_answer(1, self.key("missing"))
+        self.assertEqual(
+            self.memory.get_reusable_answer(1, key, self.now + 86401), None
+        )
+
+    def test_usage_counters_do_not_change_factual_memory(self):
+        self.memory.save_explicit_note(1, "Synthetic preference")
+        with patch.object(
+            self.memory, "build_adaptive_context", return_value="Usage count 10"
+        ):
+            first = self.memory.build_factual_memory_context(1)
+            self.assertIn("Usage count 10", self.memory.build_memory_context(1))
+        with patch.object(
+            self.memory, "build_adaptive_context", return_value="Usage count 11"
+        ):
+            self.assertEqual(
+                first, self.memory.build_factual_memory_context(1)
+            )
+        self.memory.replace_explicit_note(1, "Changed preference")
+        self.assertNotEqual(
+            first, self.memory.build_factual_memory_context(1)
         )
 
     def test_capacity_expiry_cleanup_and_replacement(self):

@@ -65,28 +65,20 @@ class AnswerReuse:
             )
         )
 
-    def key(self, question: str, history: Sequence[dict], context: dict) -> str:
-        normalized = normalize(question)
-        anchor = []
-        index = 0
-        while index < len(history):
-            item = history[index]
-            if (
-                item.get("role") == "user"
-                and normalize(item.get("content", "")) == normalized
-                and index + 1 < len(history)
-                and history[index + 1].get("role") == "assistant"
-            ):
-                index += 2
-            else:
-                anchor.append(item)
-                index += 1
+    def key(self, question: str, context: dict) -> str:
         payload = json.dumps(
-            {"question": normalized, "history": anchor, "context": context},
+            {"question": normalize(question), "context": context, "policy_version": 2},
             sort_keys=True,
             ensure_ascii=False,
         )
         return hashlib.sha256(payload.encode()).hexdigest()
+
+    def confirm_reuse(self, identity: int, key: str) -> None:
+        # Repetition must preserve the original expiry rather than extend retention.
+        try:
+            self.store.advance_reusable_answer(identity, key)
+        except sqlite3.Error:
+            logging.getLogger(__name__).warning("Answer reuse continuity update failed")
 
     def lookup(self, identity: int, key: str) -> str | None:
         try:

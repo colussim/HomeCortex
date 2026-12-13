@@ -31,6 +31,7 @@ def load_server():
     backends.llm.backend_name.return_value = "ollama"
     backends.memory = Mock()
     backends.memory.build_memory_context.return_value = ""
+    backends.memory.build_factual_memory_context.return_value = ""
     backends.memory.get_history.return_value = []
     backends.memory.maybe_extract_fact.return_value = False
     backends.stt = Mock()
@@ -97,9 +98,12 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
             store.init()
             try:
                 self.server.memory = store
-                self.server.CONVERSATION_MEMORY = ConversationMemory(store, max_turns=10)
+                self.server.CONVERSATION_MEMORY = ConversationMemory(store, max_turns=3)
                 self.server.llm.chat.return_value = {"content": "La lumière bleue est davantage diffusée dans l'atmosphère."}
-                for index in range(2):
+                store.build_adaptive_context = Mock(side_effect=(f"Usage count {index}" for index in range(20)))
+                for index in range(10):
+                    store.save_exchange(-1001, "Synthetic previous question " + str(index), "Synthetic previous answer")
+                for index in range(3):
                     result = await self.post_turn("/transcribe", "Pourquoi le ciel est bleu ?")
                     self.assertEqual(result.status_code, 200)
                     self.assertNotIn("X-Kira-Progress", result.headers)
@@ -107,6 +111,7 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(self.server.llm.chat.call_count, 1)
                 self.server.push_memory(-1001, "user", "Explique pour un enfant")
                 self.server.push_memory(-1001, "assistant", "D'accord")
+                store.save_exchange(-1001, "Explique pour un enfant", "D'accord")
                 await self.post_turn("/transcribe", "Pourquoi le ciel est bleu ?")
                 self.assertEqual(self.server.llm.chat.call_count, 2)
                 store.save_explicit_note(-1001, "Synthetic preference")
