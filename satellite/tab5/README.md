@@ -1,5 +1,28 @@
 # TAB5 firmware integration
 
+## Connection freshness in 0.3.6
+
+The [connection correction](patches/0009-refresh-health-from-voice.patch) and
+[source identities](connection-source-manifest.json) extend accepted version 0.3.5.
+The monitor defers background health checks during voice exchanges. Previously,
+its last result expired after 45 seconds even when valid voice replies continued.
+Validated authenticated transcript responses now publish a timestamp and network
+generation. The cached indicator uses this evidence when it is newer than the
+last monitor result. No concurrent health request is introduced during speech.
+
+Invalid envelopes, cancelled transfers and changed network generations cannot
+refresh availability. Newer monitor failures remain effective. Old evidence still
+expires normally. Real WiFi loss and clock readiness retain their existing states.
+The indicator measures HomeCortex availability, not physical device execution.
+Home Assistant light confirmation remains a separate server state observation.
+
+Verify baseline hashes and apply the zero context patch. Run native sanitizer
+tests, source identified coverage, security and duplication checks and the signed
+SDK build. Preserve the accepted identity audio, shared resources and settings.
+Use backed up application only USB installation on the existing verified slot.
+Steady state OTA transport remains separately unqualified after its recorded
+watchdog failure. No partition, credential or model migration is required.
+
 ## Dedicated identity answer in 0.3.5
 
 The [dedicated identity correction](patches/0008-use-dedicated-identity-answer.patch)

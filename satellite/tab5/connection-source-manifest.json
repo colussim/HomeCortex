@@ -1,0 +1,42 @@
+{
+  "baseline_version": "0.3.5",
+  "candidate_version": "0.3.6",
+  "patch_sha256": "a10bd81eaaee552c53688195c5685f32f9a4109ebe09da322f38de50322a002d",
+  "files": [
+    {
+      "path": "firmware/CMakeLists.txt",
+      "before_sha256": "2b63ac43483838e6fdb028e4070da56b7d5345cd144a854c5687c8d6a43c71a8",
+      "after_sha256": "e62085b48d226a6495030fe68e72e4a9244bd48aaf0a3c6b08e4091a1af816e1"
+    },
+    {
+      "path": "firmware/components/kira_backend/CMakeLists.txt",
+      "before_sha256": "9057c44ab49636d29d13ca2e4a1e7b6adf5c1f2a0852b5510ec891cb0be2e5a2",
+      "after_sha256": "1c245409fb98dc072482a6cdd810afc3c6ec2883533421343d125b963a602154"
+    },
+    {
+      "path": "firmware/components/kira_backend/include/kira_backend.h",
+      "before_sha256": "d2b5f8df8cadb205f147bd274b415207ea68cbbd4e71cedfa84a364861a30b1c",
+      "after_sha256": "5f3df6379a5eb5126dcbca39a5f01cdc7d5231e95448fa6668b8ffb188205a49"
+    },
+    {
+      "path": "firmware/components/kira_backend/kira_backend.c",
+      "before_sha256": "880ef5454b9cf9451b9a4a62c9c0ee53304091875067548ba0c7fcafc3fcabc6",
+      "after_sha256": "872a965108132788712d54d702d5ec9fcab653f688599b64b5d5a9e0d7d77d7d"
+    },
+    {
+      "path": "firmware/components/kira_connection/kira_connection.c",
+      "before_sha256": "e1d8ca85c80831b9572170c40dd9ab9e5fb6f8f3d5323fa0e68e9ac73e77e2c9",
+      "after_sha256": "cb69be29cb37e527607693e00df3c4dfa642beda88569a2beb5fdfa85a2b970d"
+    },
+    {
+      "path": "firmware/tests/backend_test.c",
+      "before_sha256": "4bd6d8a32acb2aef5485caf36128226efe53408f3c39761e8e7da0f87c3fb8e7",
+      "after_sha256": "d1856c7aac5e51f06e784db523cddb4191288f7fea658a6da5ed6c536701cd3e"
+    },
+    {
+      "path": "firmware/tests/connection_worker_test.c",
+      "before_sha256": "aa9b6c6a6a24a0a98236e87943090686bea6c79f735232c6adc582accc405d30",
+      "after_sha256": "3254fa8e2d32d9fa217aa316b6ea98a969bd99c7d61ed1a47345969ef1a880fb"
+    }
+  ]
+}

@@ -43,9 +43,9 @@
     "maximumNewLinesPercent": 3,
     "semantics": "Compare every first party C and C++ application source and header. Count unique cloned physical lines intersecting added or replaced lines from the committed correction patch. Retain overall native line and token statistics separately. Tests remain in the security scope and are measured separately from application duplication. Files below the minimum token size cannot form a qualifying clone and may not appear in native source counts."
   },
-  "referenceManifest": "satellite/tab5/identity-answer-source-manifest.json",
-  "referencePatch": "satellite/tab5/patches/0008-use-dedicated-identity-answer.patch",
-  "referenceSemantics": "An explicit committed HomeCortex revision archives the signed 0.3.3 source identities, the exact dedicated identity correction and its synthetic audio asset. External firmware source remains a hash identified working tree.",
+  "referenceManifest": "satellite/tab5/connection-source-manifest.json",
+  "referencePatch": "satellite/tab5/patches/0009-refresh-health-from-voice.patch",
+  "referenceSemantics": "An explicit committed HomeCortex revision archives the accepted 0.3.5 baseline and the exact connection freshness correction. External source is independently identified by hashes.",
   "evidence": {
     "directory": ".local/reports/tab5-c-quality/runs",
     "retention": "Keep distinct runs, including failed and incomplete results, until explicit operator cleanup.",

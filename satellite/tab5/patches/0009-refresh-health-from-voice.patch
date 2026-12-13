@@ -1,0 +1,114 @@
+--- a/firmware/CMakeLists.txt
++++ b/firmware/CMakeLists.txt
+@@ -3 +3 @@
+-set(PROJECT_VER "0.3.5")
++set(PROJECT_VER "0.3.6")
+--- a/firmware/components/kira_backend/CMakeLists.txt
++++ b/firmware/components/kira_backend/CMakeLists.txt
+@@ -3 +3 @@
+-    REQUIRES esp_common kira_config PRIV_REQUIRES kira_network esp_http_client mbedtls json esp_timer heap)
++    REQUIRES esp_common kira_config PRIV_REQUIRES kira_network esp_http_client mbedtls json esp_timer heap freertos)
+--- a/firmware/components/kira_backend/include/kira_backend.h
++++ b/firmware/components/kira_backend/include/kira_backend.h
+@@ -34,0 +35,8 @@
++
++typedef struct
++{
++    int64_t checked_us;
++    uint32_t generation;
++} kira_backend_observation_t;
++
++kira_backend_observation_t kira_backend_observation(void);
+--- a/firmware/components/kira_backend/kira_backend.c
++++ b/firmware/components/kira_backend/kira_backend.c
+@@ -8,0 +9 @@
++#include "freertos/FreeRTOS.h"
+@@ -12,0 +14,22 @@
++
++static portMUX_TYPE observation_lock = portMUX_INITIALIZER_UNLOCKED;
++static kira_backend_observation_t observation;
++
++kira_backend_observation_t kira_backend_observation(void)
++{
++    portENTER_CRITICAL(&observation_lock);
++    kira_backend_observation_t snapshot = observation;
++    portEXIT_CRITICAL(&observation_lock);
++    return snapshot;
++}
++
++static void observe_response(uint32_t generation)
++{
++    kira_network_state_t network = kira_network_snapshot();
++    if (!network.connected || !network.clock_ready || network.generation != generation)
++        return;
++    int64_t now = esp_timer_get_time();
++    portENTER_CRITICAL(&observation_lock);
++    observation = (kira_backend_observation_t) { .checked_us = now, .generation = generation };
++    portEXIT_CRITICAL(&observation_lock);
++}
+@@ -201,0 +225 @@
++    uint32_t generation = kira_network_snapshot().generation;
+@@ -250,0 +275,2 @@
++    if (error == ESP_OK && !(cancelled && cancelled()))
++        observe_response(generation);
+--- a/firmware/components/kira_connection/kira_connection.c
++++ b/firmware/components/kira_connection/kira_connection.c
+@@ -94,0 +95,6 @@
++    kira_backend_observation_t recent = kira_backend_observation();
++    if (recent.generation == network.generation && recent.checked_us > snapshot.checked_us)
++    {
++        snapshot.checked_us = recent.checked_us;
++        snapshot.error = ESP_OK;
++    }
+--- a/firmware/tests/backend_test.c
++++ b/firmware/tests/backend_test.c
+@@ -17 +17 @@
+-static bool private_ca, cancel, read_failure, chunked;
++static bool private_ca, cancel, read_failure, chunked, change_generation;
+@@ -125,0 +126,2 @@
++    if (change_generation)
++        ++network.generation;
+@@ -348,0 +351,18 @@
++    strcpy(config.backend_url, "https://homecortex.example");
++    expected_method = HTTP_METHOD_POST;
++    uint8_t recording[44] = {0};
++    kira_backend_reply_t observed_reply;
++    int64_t previous = kira_backend_observation().checked_us;
++    response("{\"status\":\"success\",\"reply\":\"Synthetic reply\"}");
++    assert(kira_backend_transcribe(&config, recording, sizeof(recording), &observed_reply, cancelled) == ESP_OK);
++    assert(kira_backend_observation().checked_us > previous);
++    assert(kira_backend_observation().generation == network.generation);
++    previous = kira_backend_observation().checked_us;
++    response("{\"status\":\"success\",\"reply\":false}");
++    assert(kira_backend_transcribe(&config, recording, sizeof(recording), &observed_reply, cancelled) != ESP_OK);
++    assert(kira_backend_observation().checked_us == previous);
++    response("{\"status\":\"ignored\",\"reason\":\"noise\"}");
++    change_generation = true;
++    assert(kira_backend_transcribe(&config, recording, sizeof(recording), &observed_reply, cancelled) == ESP_OK);
++    assert(kira_backend_observation().checked_us == previous);
++    change_generation = false;
+--- a/firmware/tests/connection_worker_test.c
++++ b/firmware/tests/connection_worker_test.c
+@@ -18,0 +19,2 @@
++static kira_backend_observation_t recent;
++kira_backend_observation_t kira_backend_observation(void) { return recent; }
+@@ -68,0 +71,6 @@
++    {
++        recent = (kira_backend_observation_t) { .checked_us = now_us, .generation = mock_network.generation };
++        assert(kira_connection_snapshot().status == KIRA_CONNECTION_AVAILABLE);
++        ++recent.generation;
++        assert(kira_connection_snapshot().status == KIRA_CONNECTION_CHECKING);
++        --recent.generation;
+@@ -69,0 +78 @@
++    }
+@@ -114,0 +124,10 @@
++    mock_network.connected = true;
++    state.checked_us = now_us;
++    state.error = ESP_FAIL;
++    checked_generation = mock_network.generation;
++    recent = (kira_backend_observation_t) { .checked_us = now_us - 1, .generation = mock_network.generation };
++    assert(kira_connection_snapshot().status == KIRA_CONNECTION_OFFLINE);
++    recent.checked_us = ++now_us;
++    assert(kira_connection_snapshot().status == KIRA_CONNECTION_AVAILABLE);
++    now_us += KIRA_CONNECTION_FRESH_US + 1;
++    assert(kira_connection_snapshot().status == KIRA_CONNECTION_CHECKING);
