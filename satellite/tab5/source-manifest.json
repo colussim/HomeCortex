@@ -1,0 +1,33 @@
+{
+  "baseline_version": "0.2.36",
+  "corrected_version": "0.2.37",
+  "patch_sha256": "8de45375dc44b0a6ef6641d7878bae84538f525fb7b9a39fbb5f9666ccb9a5ef",
+  "files": [
+    {
+      "path": "firmware/components/kira_display/kira_settings.c",
+      "before_sha256": "a555bf248958433dc71a7072180c9254b1c4a18e429f8b7286644fe52f92d602",
+      "after_sha256": "6410a8d232933c048e33091a72dffcb77190bc58977e8770bf3a3cb2d6a0504d"
+    },
+    {
+      "path": "firmware/tests/settings_ui_test.c",
+      "before_sha256": "9259ebb5941c1302ddbcbc18c4c9dc292b4f108825adf7852e2ca0b7cf873425",
+      "after_sha256": "a14b07e1ee813933abf33d63dbaeefbfb5ae4739bc9ce07278475ce61b4c4dc9"
+    },
+    {
+      "path": "firmware/CMakeLists.txt",
+      "before_sha256": "3b5cb52de0a4dc9bc4a3603573e4b7d15ddeb62a9e3a84887a38cfcb82d0f53f",
+      "after_sha256": "cb55abce31a799a755551f3e407a22b060701b64ef60902477e67ceb42f363a6"
+    },
+    {
+      "path": "README.md",
+      "before_sha256": "4b58e15f893a5f6c7b37babd0f64d46212a6577558b2bd9e6661cb338bb061e3",
+      "after_sha256": "75a7676994796eede63f80b354f5dd451c3119c91fcff18188a2741cedcb9bee"
+    },
+    {
+      "path": "docs/deployment/tab5-certificate-preservation.md",
+      "before_sha256": null,
+      "after_sha256": "fd3620c946c3bcd110aa09f2ca4f8997acdf7e472d6bfc4b9894026d370f5cff"
+    }
+  ],
+  "patch_format": "unified diff with zero context, guarded by exact baseline file identities"
+}

@@ -1,0 +1,143 @@
+diff --git a/firmware/components/kira_display/kira_settings.c b/firmware/components/kira_display/kira_settings.c
+--- a/firmware/components/kira_display/kira_settings.c
++++ b/firmware/components/kira_display/kira_settings.c
+@@ -512 +512,2 @@
+-    root_ca = field(server, kira_i18n_text(KIRA_TEXT_ROOT_CA), draft.root_ca, 440,
++    // Loading PEM in single line mode discards its newline characters.
++    root_ca = field(server, kira_i18n_text(KIRA_TEXT_ROOT_CA), "", 440,
+@@ -514,0 +516 @@
++    lv_textarea_set_text(root_ca, draft.root_ca);
+diff --git a/firmware/tests/settings_ui_test.c b/firmware/tests/settings_ui_test.c
+--- a/firmware/tests/settings_ui_test.c
++++ b/firmware/tests/settings_ui_test.c
+@@ -183,0 +184,2 @@
++static const char* mock_root_certificate = "";
++static char saved_root_certificate[KIRA_ROOT_CA_SIZE];
+@@ -282,0 +285 @@
++    strcpy(config->root_ca, mock_root_certificate);
+@@ -299,0 +303 @@
++    strcpy(saved_root_certificate, config->root_ca);
+@@ -566,0 +571,39 @@
++}
++
++static void check_certificate_preservation(void)
++{
++    static const char* certificates[] = {
++        "",
++        "-----BEGIN CERTIFICATE-----\nRmljdGlvbmFsIGNlcnRpZmljYXRl\n-----END CERTIFICATE-----\n",
++        "-----BEGIN CERTIFICATE-----\r\nRmljdGlvbmFsIGNlcnRpZmljYXRl\r\n-----END CERTIFICATE-----\r\n",
++        "-----BEGIN CERTIFICATE-----\nRmljdGlvbmFsIGNlcnRpZmljYXRl\n-----END CERTIFICATE-----"
++    };
++    for (unsigned language_index = 0; language_index < KIRA_LANGUAGE_COUNT; ++language_index)
++    {
++        mock_config_language = language_index;
++        assert(kira_i18n_set_language(language_index));
++        for (unsigned fixture = 0; fixture < sizeof(certificates) / sizeof(certificates[0]); ++fixture)
++        {
++            mock_root_certificate = certificates[fixture];
++            for (unsigned cycle = 0; cycle < 2; ++cycle)
++            {
++                saved = false;
++                kira_settings_open(NULL);
++                assert(!lv_textarea_get_one_line(root_ca));
++                assert(!strcmp(lv_textarea_get_text(root_ca), certificates[fixture]));
++                assert(lv_textarea_get_one_line(backend));
++                assert(lv_textarea_get_one_line(token));
++                lv_dropdown_set_selected(duration, cycle + 4);
++                save_settings(NULL);
++                assert(saved && saved_duration == cycle + 6);
++                assert(!strcmp(saved_root_certificate, certificates[fixture]));
++                close_settings(NULL);
++                mock_root_certificate = saved_root_certificate;
++            }
++        }
++    }
++    mock_root_certificate = "";
++    mock_config_language = KIRA_LANGUAGE_FRENCH;
++    assert(kira_i18n_set_language(KIRA_LANGUAGE_FRENCH));
++    saved = false;
++    puts("Certificate UI: exact PEM preservation across unrelated edits, saves, reloads and three languages passed.");
+@@ -684,0 +728 @@
++    check_certificate_preservation();
+diff --git a/firmware/CMakeLists.txt b/firmware/CMakeLists.txt
+--- a/firmware/CMakeLists.txt
++++ b/firmware/CMakeLists.txt
+@@ -3 +3 @@
+-set(PROJECT_VER "0.2.36")
++set(PROJECT_VER "0.2.37")
+diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -32,0 +33,10 @@
++
++Firmware **0.2.37** preserves the exact root certificate text when opening and
++saving the physical settings page. The certificate field enables multiline mode
++before loading its value, preventing lost PEM line endings and failed HTTPS
++connections after unrelated settings edits. Native LVGL regression checks cover
++LF and CRLF text, empty public trust configuration, unrelated edits and repeated
++save and reload cycles in all three interface languages. Existing NVS layout,
++credentials, capture settings and audio behavior are preserved. Installation on
++the physical TAB5 remains pending. See the
++[certificate preservation guide](docs/deployment/tab5-certificate-preservation.md).
+diff --git a/docs/deployment/tab5-certificate-preservation.md b/docs/deployment/tab5-certificate-preservation.md
+new file mode 100644
+--- /dev/null
++++ b/docs/deployment/tab5-certificate-preservation.md
+@@ -0,0 +1,57 @@
++# TAB5 root certificate preservation
++
++## Defect and correction
++
++The physical settings helper enables single line text before loading each saved
++value. With a maximum length configured, LVGL inserts the value character by
++character and drops newline characters in single line mode. The root certificate
++field previously switched to multiline mode after this destructive load. Saving
++an unrelated setting could persist malformed PEM and prevent verified HTTPS.
++
++Firmware 0.2.37 initializes the root field with an empty value, enables multiline
++mode, then loads the original certificate. The field retains its existing size,
++length bound, label, keyboard behavior and settings save lifecycle. Other fields
++remain single line. No API, NVS schema, credentials or certificate identity change.
++
++```mermaid
++sequenceDiagram
++    participant Storage as Saved settings
++    participant UI as Physical certificate field
++    participant Save as Existing settings worker
++    Storage->>UI: Read original PEM text
++    UI->>UI: Create empty field and enable multiline mode
++    UI->>UI: Load PEM without removing line endings
++    UI->>Save: Save exact original PEM with other settings
++    Save->>Storage: Commit existing settings record and restart
++```
++
++## Qualification
++
++Run `sh firmware/tests/settings-ui.sh <local report directory>` and
++`sh firmware/tests/check.sh`, then `bash scripts/build-firmware.sh`.
++The real LVGL test exercises LF and CRLF certificates, a missing final newline
++and an empty root across unrelated capture duration edits and two save and reload
++cycles in French, English and Italian. The test fails on the previous field
++initialization and must pass on the corrected source. It checks both displayed
++and saved bytes while verifying that backend and token fields remain single line.
++Fixtures contain synthetic text and no household certificate or credential.
++
++The correction prevents future field corruption. It does not reconstruct an
++already malformed stored PEM. Restore the same verified root through the local
++HTTPS web settings path when recovering an affected device. Keep the certificate
++identity unchanged and retain verified TLS throughout recovery.
++
++## Deployment and rollback
++
++Build and identify the application as 0.2.37 before installation. Preserve a copy
++of the previous application. For a device already running the current partition
++layout, flash only the application at offset 0x10000 using the established USB
++procedure. Do not erase flash, write NVS or replace model partitions. The build
++and host checks do not establish physical acceptance.
++
++After installation, open physical settings, change only capture duration, save
++and restart. Confirm the configured HomeCortex health indicator and a spoken
++clock answer. Repeat once. A verified web settings read can compare the root
++certificate bytes before and after this physical cycle without exporting secrets.
++Rollback by flashing the previous application at the same offset. Saved settings
++remain in place, and the previous firmware can reintroduce the form defect.
