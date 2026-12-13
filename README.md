@@ -206,11 +206,15 @@ silence before generated speech, preserving the original samples and sample
 rate. Its default is zero. Cached provider audio is retained without the added
 silence.
 
-Identity, clock and standalone thanks requests have complete phrase shortcuts in
+Identity, clock, standalone thanks and familiar compliments have complete phrase shortcuts in
 the English and French resources. They bypass the language model and speaker
 inference. Clock replies use the current server time on every request. Compound
 requests retain their normal routing. Thanks replies explicitly close the voice
 session. The existing speech cache can reuse fixed replies in the selected voice.
+The configured beauty compliments use a short familiar reply without model
+progress, including repeated requests. Repetition alone does not create a new
+shortcut. Add complete phrases and their fixed replies under `quick_replies`
+in both language resources. Compound requests keep their normal routing.
 With TAB5 0.3.4, the `identity` local cue selects a dedicated 16 kHz WAV inside
 the signed application. Its fixed answer identifies Kira as the home assistant
 without repeating the wake help question. It retains the WAV playback path with

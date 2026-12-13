@@ -18,11 +18,13 @@ class QuickRepliesTests(unittest.TestCase):
     def test_complete_phrases_and_addresses(self):
         quick = QuickReplies(self.data, ["Kira", "Kyra"])
         for phrase, expected in [("Hé Kyra, QUI ES-TU ?", "identity"), ("Merci, Kira", "thanks"),
-                                 ("Merci beaucoup !", "thanks"), ("Quelle heure est-il ?", "time")]:
+                                 ("Merci beaucoup !", "thanks"), ("Quelle heure est-il ?", "time"),
+                                 ("Kira, tu es belle !", "compliment"), ("T'es jolie", "compliment")]:
             self.assertEqual(quick.match(phrase), expected)
         for phrase in ("Merci mais continue", "Qui es-tu et que sais-tu faire", "Kira", "", "Remercie Camille", "Dis merci à Kira"):
             self.assertIsNone(quick.match(phrase))
         self.assertEqual(normalize("HÉ, l’heure !"), "he l heure")
+        self.assertIsNone(quick.match("Tu es belle et allume la lumière"))
 
     def test_absent_resources_keep_legacy_routing(self):
         self.assertIsNone(QuickReplies({}, []).match("Merci"))
@@ -58,6 +60,7 @@ class QuickRepliesTests(unittest.TestCase):
             {"quick_replies": {"identity": {"phrases": [" "]}}},
             {"quick_replies": {"identity": {"phrases": ["who"], "reply": ""}}},
             {"quick_replies": {"thanks": {"reply": False}}},
+            {"quick_replies": {"compliment": {"phrases": "invalid"}}},
             {"quick_replies": {"address_prefixes": False}},
             {"quick_replies": {"address_prefixes": [False]}},
         ):

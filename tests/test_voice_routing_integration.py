@@ -127,9 +127,11 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
         speaker = Mock()
         cases = {
             "fr": [("Hey Kira, qui es-tu ?", "identity"), ("Qui est tu ?", "identity"),
-                   ("Donne-moi l'heure", "time"), ("Merci Kira !", "thanks")],
+                   ("Donne-moi l'heure", "time"), ("Merci Kira !", "thanks"),
+                   ("Tu es belle", "compliment"), ("Tu es belle", "compliment")],
             "en": [("Hey Kira, who are you?", "identity"),
-                   ("What time is it?", "time"), ("Thank you Kira!", "thanks")],
+                   ("What time is it?", "time"), ("Thank you Kira!", "thanks"),
+                   ("You're beautiful", "compliment"), ("You're beautiful", "compliment")],
         }
         with patch.object(self.server, "speaker_backend", speaker), patch.object(self.server.KIRA, "_d", {"speaker": {"enabled": True}, "conversation": {"followup_enabled": True}}):
             for language, questions in cases.items():

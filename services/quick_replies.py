@@ -22,7 +22,7 @@ class QuickReplies:
             raise TypeError("Quick reply resources must be a mapping")
         self.phrases: dict[str, set[str]] = {}
         self.replies: dict[str, str] = {}
-        for kind in ("identity", "time", "thanks"):
+        for kind in ("identity", "time", "thanks", "compliment"):
             section = data.get(kind, {})
             if not isinstance(section, Mapping):
                 raise TypeError("Quick reply sections must be mappings")

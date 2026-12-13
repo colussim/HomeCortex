@@ -71,6 +71,9 @@ quick_replies:
   thanks:
     phrases: [merci, "merci beaucoup", "je te remercie", "c'est tout merci", "merci c'est tout"]
     reply: "Avec plaisir."
+  compliment:
+    phrases: ["tu es belle", "t'es belle", "tu es jolie", "t'es jolie"]
+    reply: "Merci, c'est gentil de ta part."
 ha_uncertain_action_prefixes: ["lune", "l'impe"]
 ha_generic_targets: ["lampe", "lampes", "lumière", "lumières", "volet", "volets", "store", "stores", "prise", "prises", "chauffage", "clim"]
 ha_target_articles: ["le", "la", "les", "l'", "un", "une"]

@@ -46,6 +46,9 @@ quick_replies:
   thanks:
     phrases: [thanks, "thank you", "thanks a lot", "thank you very much", "that's all thanks", "thanks that's all"]
     reply: "You're welcome."
+  compliment:
+    phrases: ["you are beautiful", "you're beautiful", "you are pretty", "you're pretty"]
+    reply: "Thank you, that's kind of you."
 ha_uncertain_action_prefixes: ["turn", "switch"]
 ha_generic_targets: ["lamp", "lamps", "light", "lights", "shutter", "shutters", "blind", "blinds", "socket", "sockets", "heating"]
 ha_target_articles: ["the", "a", "an"]
