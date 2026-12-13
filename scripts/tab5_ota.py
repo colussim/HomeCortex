@@ -134,6 +134,7 @@ class Device:
                     "Origin": "https://" + self.url.netloc,
                     "X-Kira-Request": "1",
                     "Content-Type": "application/octet-stream",
+                    "Content-Length": str(len(image)),
                     "X-Kira-Firmware-SHA256": metadata["image_sha256"],
                     "X-Kira-Assets-SHA256": metadata["assets_sha256"],
                 }
@@ -141,9 +142,17 @@ class Device:
         connection = http.client.HTTPSConnection(
             self.url.hostname, self.url.port or 443, timeout=30, context=self.context
         )
+        payload = (
+            None
+            if image is None
+            else (
+                memoryview(image)[offset : offset + 4096]
+                for offset in range(0, len(image), 4096)
+            )
+        )
         try:
             connection.request(
-                "GET" if image is None else "POST", "/api/firmware", image, headers
+                "GET" if image is None else "POST", "/api/firmware", payload, headers
             )
             response = connection.getresponse()
             body = response.read(4097)

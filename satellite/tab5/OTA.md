@@ -103,6 +103,8 @@ python scripts/tab5_ota.py --device /private/operator/device.json
 python scripts/tab5_ota.py --device /private/operator/device.json --bundle /private/releases/candidate
 ```
 
+The client sends bounded 4096 byte fragments with an explicit total length.
+This prevents one whole image socket write from sharing a single short timeout.
 The client reports success only after the expected version and ELF identity run
 in the other slot and startup validation is confirmed. It never blindly retries
 a failed POST. If transport fails during upload, query status before deciding

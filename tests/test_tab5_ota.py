@@ -171,11 +171,23 @@ class Tab5OtaTests(unittest.TestCase):
                 "192.0.2.1", 8444, timeout=30, context=device.context
             )
             connection.close.assert_called()
+            chunks = []
+
+            def capture_upload(method, path, payload, headers):
+                self.assertEqual(method, "POST")
+                self.assertEqual(path, "/api/firmware")
+                self.assertEqual(int(headers["Content-Length"]), len(self.image))
+                chunks.extend(payload)
+
+            connection.request.side_effect = capture_upload
             response.status = 202
             response.read.return_value = b'{"restarting":true}'
             self.assertEqual(
                 device.request(bytes(self.image), self.metadata), {"restarting": True}
             )
+            self.assertEqual(b"".join(chunks), bytes(self.image))
+            self.assertTrue(all(len(chunk) <= 4096 for chunk in chunks))
+            connection.request.side_effect = None
             arguments = connection.request.call_args.args
             self.assertEqual(arguments[:2], ("POST", "/api/firmware"))
             self.assertEqual(arguments[3]["Origin"], self.settings["url"])
