@@ -1,12 +1,12 @@
 {
   "baseline_version": "0.3.3",
-  "candidate_version": "0.3.4",
-  "patch_sha256": "5089cfc96522a85cb4f8412d8736729bf956916ab9b63eed94e1c936de778da0",
+  "candidate_version": "0.3.5",
+  "patch_sha256": "af74b3a4f9b2e47b4ecd2b05c64538367463e62ac0f056885e550a08d61cada8",
   "files": [
     {
       "path": "firmware/CMakeLists.txt",
       "before_sha256": "242a88fe1d32da38dc5cbe50cf9333c268d97f56674a4848abc97c3995d9ece6",
-      "after_sha256": "5c1bfe3530bd86f06c91ad99b606c321aac04bf38d543bfaf15e6ef52053e029"
+      "after_sha256": "2b63ac43483838e6fdb028e4070da56b7d5345cd144a854c5687c8d6a43c71a8"
     },
     {
       "path": "firmware/components/kira_voice/CMakeLists.txt",
@@ -41,15 +41,24 @@
     {
       "path": "firmware/components/kira_voice/audio/identity_fr.wav",
       "before_sha256": null,
-      "after_sha256": "95cf27d8521476f7a816003cabca922aa4abb5edf049862990966627ed24b59e",
+      "after_sha256": "6054250579295837526e7bfad9b316d64df7dc7561ce3607593ccbe91248cbf2",
       "archive_path": "satellite/tab5/audio/identity_fr.wav"
     }
   ],
   "audio_provenance": {
-    "source_kind": "Previously generated public text synthetic fixture",
-    "source_sha256": "86cfd206df2f061c6b4b91bcf6c65e0bf042a5c0be90f395a6b0ba87fd42b9ad",
+    "source_kind": "Dedicated synthetic identity phrase",
+    "source_mp3_sha256": "bc68736bdcb39b215f9be8f2ead306fc5e911b1a6c13a80ae1175cead9356172",
     "source_intended_text": "Je suis Kira, ton assistante pour la maison.",
-    "transformation": "ffmpeg aresample=16000,adelay=250,apad=pad_dur=0.15, PCM s16le WAV, no metadata, bitexact flags",
-    "household_recording": false
+    "model": "eleven_multilingual_v2",
+    "speed": 1.0,
+    "stability": 0.75,
+    "similarity_boost": 0.75,
+    "speaker_boost": false,
+    "seed": 20261213,
+    "source_format": "mp3_44100_128",
+    "transformation": "ffmpeg aresample=16000,adelay=250,apad=pad_dur=0.15, mono PCM s16le WAV, no metadata, bitexact flags",
+    "duration_seconds": 2.722,
+    "household_recording": false,
+    "runtime_voice_configuration_modified": false
   }
 }

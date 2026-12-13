@@ -1,6 +1,6 @@
 # TAB5 firmware integration
 
-## Dedicated identity answer in 0.3.4
+## Dedicated identity answer in 0.3.5
 
 The [dedicated identity correction](patches/0008-use-dedicated-identity-answer.patch)
 targets the exact 0.3.3 files in the
@@ -14,6 +14,19 @@ TAB5 0.3.4 recognizes this cue only for successful `SPEECH` responses with
 identity recording through the existing 16 kHz WAV path, with the same bounded
 leading and trailing silence. The answer identifies Kira as the home assistant.
 It does not repeat the wake acknowledgement or ask the help question.
+
+Version 0.3.4 failed physical acoustic acceptance. The rejected 8.71275 second
+synthetic recording produced unrelated content when its end was transcribed
+independently. A whole recording transcript had masked this defect. Version
+0.3.5 replaces that waveform with a 2.722 second recording from the same
+configured voice, generated once with Multilingual v2 at normal speed. Runtime
+voice settings remain unchanged. The native C and C++ implementation is identical
+to 0.3.4. The correction archive retains the explicit 0.3.3 logic comparison.
+
+For a source tree already at 0.3.4, do not reapply the full correction patch.
+Verify the unchanged candidate C and C++ hashes, update the project version and
+replace only the archived identity WAV before building the signed application.
+The failed recording remains available in Git history and private test evidence.
 
 Older firmware treats the new cue as unknown and synthesizes the ordinary reply.
 Version 0.3.4 similarly treats the legacy `introduction` cue as unknown and retains

@@ -215,12 +215,16 @@ The configured beauty compliments use a short familiar reply without model
 progress, including repeated requests. Repetition alone does not create a new
 shortcut. Add complete phrases and their fixed replies under `quick_replies`
 in both language resources. Compound requests keep their normal routing.
-With TAB5 0.3.4, the `identity` local cue selects a dedicated 16 kHz WAV inside
+With TAB5 0.3.5, the `identity` local cue selects a dedicated 16 kHz WAV inside
 the signed application. Its fixed answer identifies Kira as the home assistant
 without repeating the wake help question. It retains the WAV playback path with
 250 milliseconds of leading silence and 150 milliseconds of trailing silence.
 Other languages, personalized replies and older clients retain speech synthesis.
 The previous `introduction` cue belongs to the earlier greeting implementation.
+Version 0.3.5 replaces the rejected synthetic recording with a 2.722 second
+recording. It preserves the identity words and playback implementation. The
+generation settings belong only to this prerecorded asset and do not change
+the runtime voice profile or other replies.
 TAB5 firmware 0.2.38 supports an eight second speech onset window after a spoken
 answer, with a maximum of twelve turns per wake. Automatic continuation is
 disabled by default following a physical report of repeated speech and distorted
