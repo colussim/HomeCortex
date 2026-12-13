@@ -31,7 +31,8 @@
     "c.no-cleartext-http-client": "cleartext-transport-alert",
     "c.no-unbounded-formatting": "memory-boundary-alert",
     "c.no-shell-execution": "shell-execution-alert",
-    "c.no-secret-logging": "credential-disclosure-alert"
+    "c.no-secret-logging": "credential-disclosure-alert",
+    "c.no-raw-firmware-write": "firmware-verification-bypass-alert"
   },
   "duplication": {
     "minimumTokens": 50,
@@ -42,9 +43,9 @@
     "maximumNewLinesPercent": 3,
     "semantics": "Compare every first party C and C++ application source and header. Count unique cloned physical lines intersecting added or replaced lines from the committed correction patch. Retain overall native line and token statistics separately. Tests remain in the security scope and are measured separately from application duplication. Files below the minimum token size cannot form a qualifying clone and may not appear in native source counts."
   },
-  "referenceManifest": "satellite/tab5/dialogue-source-manifest.json",
-  "referencePatch": "satellite/tab5/patches/0003-add-bounded-dialogue.patch",
-  "referenceSemantics": "An explicit committed HomeCortex revision archives the original 0.2.37 baseline identities and exact dialogue patch. The external satellite working tree is identified by hashes and is never labeled as that Git commit.",
+  "referenceManifest": "satellite/tab5/ota-source-manifest.json",
+  "referencePatch": "satellite/tab5/patches/0004-add-signed-ota.patch",
+  "referenceSemantics": "An explicit committed HomeCortex revision archives the 0.2.38 baseline identities and exact OTA migration patch. The external source tree is independently identified by hashes.",
   "evidence": {
     "directory": ".local/reports/tab5-c-quality/runs",
     "retention": "Keep distinct runs, including failed and incomplete results, until explicit operator cleanup.",
@@ -54,11 +55,26 @@
   "compileSecurity": {
     "requiredEnabled": [
       "CONFIG_MBEDTLS_SSL_PROTO_TLS1_2",
-      "CONFIG_MBEDTLS_CERTIFICATE_BUNDLE"
+      "CONFIG_MBEDTLS_CERTIFICATE_BUNDLE",
+      "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE",
+      "CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT",
+      "CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME",
+      "CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT",
+      "CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES"
     ],
     "forbiddenEnabled": [
       "CONFIG_ESP_TLS_INSECURE",
-      "CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY"
+      "CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY",
+      "CONFIG_SECURE_BOOT",
+      "CONFIG_SECURE_BOOT_V2_ENABLED",
+      "CONFIG_SECURE_FLASH_ENC_ENABLED",
+      "CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK"
     ]
+  },
+  "coverage": {
+    "minimumNewLinesPercent": 80,
+    "semantics": "Native Clang LCOV executable added or replaced lines from the archived OTA patch. Added nonempty implementation lines in files without host instrumentation count as uncovered. Retain raw profiles, binaries, LCOV, application source identities and the comparison archive.",
+    "command": "KIRA_COVERAGE_DIR=<private report directory> sh firmware/tests/check.sh",
+    "scope": "First party C and C++ application changes. SDK, generated data and native tests are not application coverage."
   }
 }

@@ -1,0 +1,267 @@
+{
+  "baseline_version": "0.2.38",
+  "candidate_version": "0.3.1",
+  "patch_sha256": "248575c67e3ae2f4eb4b93259ff7f228e0d1ed726ab4488d1290309247c5ac69",
+  "files": [
+    {
+      "path": ".gitignore",
+      "before_sha256": "003c6234d5f4ab5e2249778c8edd9d82ad5ebfffc3e8b30d011d9d80af85f203",
+      "after_sha256": "96417a04eaf1dba93143b74f29a9a920436f2bbb8258882fa484b3c28d35343a"
+    },
+    {
+      "path": "README.md",
+      "before_sha256": "75a7676994796eede63f80b354f5dd451c3119c91fcff18188a2741cedcb9bee",
+      "after_sha256": "4b747ae6439491435d77d0f03ffcc4f66c9792a8db8f78b6d4fc1cae48545921"
+    },
+    {
+      "path": "firmware/CMakeLists.txt",
+      "before_sha256": "a60f828e3fa0f00a121b24c0191a25a05dd37b2234fa1d46608331c3499d0391",
+      "after_sha256": "99f990e9518bbdc75d7da2a92828e492ca8c5a5e41e94fa32ef799a884419339"
+    },
+    {
+      "path": "firmware/components/kira_assets/CMakeLists.txt",
+      "before_sha256": "c67e8fd0dfa043a1c36e84eecbd02d06a3f3bf5fc975035729a206cf9318f313",
+      "after_sha256": "87630b6738d7a45a8de7e65356b477527d5f7e9cb2f5a9af388b4b7c71f6952c"
+    },
+    {
+      "path": "firmware/components/kira_assets/include/kira_assets.h",
+      "before_sha256": "a8a136753223eef9ed191ffa0fe776fcaace3437ee04a191a5e5ecc5f39e126b",
+      "after_sha256": "6b8ef01a6370f096566f9397405c3fa5c9aab90ec4df4c80929d85cf290c24ae"
+    },
+    {
+      "path": "firmware/components/kira_assets/include/kira_resource_model.h",
+      "before_sha256": null,
+      "after_sha256": "0ba617c54e353a38f12fee756db11e08a498cedd74b0a2de32bcece7af700933"
+    },
+    {
+      "path": "firmware/components/kira_assets/kira_assets.c",
+      "before_sha256": "3e01a03c476da007ea2f445acf4d959a545e67456d2c9994c805d7bd9ceb10f2",
+      "after_sha256": "d7a42981f621dbdf53126c48b435326f57c50d3eaf7b4fc7fc9061442ac90316"
+    },
+    {
+      "path": "firmware/components/kira_assets/kira_resource_model.c",
+      "before_sha256": null,
+      "after_sha256": "d6754ebb537b507fb2432b5aaf4f54f4ca08d60098984f0438ec22283c4b47ef"
+    },
+    {
+      "path": "firmware/components/kira_audio/CMakeLists.txt",
+      "before_sha256": "a5d376134496239a45def0b84a692ec01dc57ea198bb2e7a12ded4dddd2a6ec8",
+      "after_sha256": "80250c5fb6dcd44b34da01cc832c9485427934a852e899633ce29867416752a7"
+    },
+    {
+      "path": "firmware/components/kira_audio/kira_audio.c",
+      "before_sha256": "fd0c4788b688444fbf54c5a6126052fb6ba9447f5f663cf98a3958dc008a035f",
+      "after_sha256": "d9b74dca288a501d39430e8fd19e6f782764625e6fa6b90da9b08275694a186b"
+    },
+    {
+      "path": "firmware/components/kira_config/CMakeLists.txt",
+      "before_sha256": "779189397d294c5ab85fc5331885ec5db1540a63d9033e73366e0893fee696c6",
+      "after_sha256": "4bab4934ebc6d787f0a098ec37d911b14b1bab84aa98c6633345c5e868e5c4b8"
+    },
+    {
+      "path": "firmware/components/kira_config/kira_config.c",
+      "before_sha256": "0fde9e9cd53a00ab2fdf40234d7e37d7083f180c53d50cdbd92108c88aab58cb",
+      "after_sha256": "9e932897ae5a573a0b12c846842c816fa60a8e37cf88d8deb3cf0251723d43fd"
+    },
+    {
+      "path": "firmware/components/kira_maintenance/CMakeLists.txt",
+      "before_sha256": null,
+      "after_sha256": "6aa7a165c5737ec396a0cadc5ce8fd830e14968dcc631aa01b0b1b5d28c179a0"
+    },
+    {
+      "path": "firmware/components/kira_maintenance/include/kira_maintenance.h",
+      "before_sha256": null,
+      "after_sha256": "d655828c2285a48215605cd6156bd85a7a6461bfff7051fce47a65d96f438433"
+    },
+    {
+      "path": "firmware/components/kira_maintenance/kira_maintenance.c",
+      "before_sha256": null,
+      "after_sha256": "d98b8e789e6e51e3a8a23c79066aa6e73b09e1d8c22c7db74b91d48ebcff23c0"
+    },
+    {
+      "path": "firmware/components/kira_ota/CMakeLists.txt",
+      "before_sha256": null,
+      "after_sha256": "d73436b3f27e4dc38e1bbc85e7b16d60b95f243ed91d2b3031199a6760ce8a9d"
+    },
+    {
+      "path": "firmware/components/kira_ota/include/kira_ota.h",
+      "before_sha256": null,
+      "after_sha256": "9f61686d2792ea345f61de32ff48c2cf5f21da989aeeb0b3c8415636195d61ca"
+    },
+    {
+      "path": "firmware/components/kira_ota/kira_ota.c",
+      "before_sha256": null,
+      "after_sha256": "0b3e4564dc63b0f1e8e2c1e6eff98adb77afd889fb46b7ad9a2442d1142e39aa"
+    },
+    {
+      "path": "firmware/components/kira_ota/kira_ota_model.c",
+      "before_sha256": null,
+      "after_sha256": "1d2a9a2b1382ce9e301509287ee9304501796e5950ab6157183df1f71db5bd05"
+    },
+    {
+      "path": "firmware/components/kira_power/CMakeLists.txt",
+      "before_sha256": "2c95d19a1b60335049657cdb9e4ebfa780aa3b20cec6e08b398e3bd97d590520",
+      "after_sha256": "40f7f6bedf6fd31b486d88b41fb307d8148ea6bac152823ee2a344e3d71b9c0c"
+    },
+    {
+      "path": "firmware/components/kira_power/kira_power.c",
+      "before_sha256": "c1cd882d2ce47aef69a6a761befd87413e7d2f67fa79a7f4b85cf21adcd7fe75",
+      "after_sha256": "a58735f1f1572968c9a63b007f2fa344662b3b8adb0292fbcc4629276e829197"
+    },
+    {
+      "path": "firmware/components/kira_voice/kira_voice.c",
+      "before_sha256": "ec3d83254a95ddb1f3a1f936c2c0fdf4f91a139239da8ec666606eb7430d29ee",
+      "after_sha256": "f552bcd48fa37753bae0cbe6492801e385bfdd9fc779042b582a82d25bf36095"
+    },
+    {
+      "path": "firmware/components/kira_web/CMakeLists.txt",
+      "before_sha256": "c3eb5a5cd8a74f732785ce85f5a95584c09a57b6e5c0b1d7fc753f2eb4cb99fd",
+      "after_sha256": "e4386f975b7eddb06e7cec03ec5cc595500d706fcc953c03fa92cb147ea11978"
+    },
+    {
+      "path": "firmware/components/kira_web/include/kira_web.h",
+      "before_sha256": "41f5aaf2eba7a8c869748b521ac83d0e45fd7427cc883f2fc800570c74b66285",
+      "after_sha256": "a3f16f8cee2fb8f4dda0af387a4a323d5a89391f70b2a8bd95a1133db57ca85e"
+    },
+    {
+      "path": "firmware/components/kira_web/kira_http.c",
+      "before_sha256": null,
+      "after_sha256": "d6b814f74cf3241c39b1f6f0f38367af88a61ab9967bf9a5b0d586388ba4487e"
+    },
+    {
+      "path": "firmware/components/kira_web/kira_http.h",
+      "before_sha256": null,
+      "after_sha256": "e84fa13532790eef92785018eb771ec364bc51f3a09b4b45c088275e19b49bef"
+    },
+    {
+      "path": "firmware/components/kira_web/kira_identity_lock.c",
+      "before_sha256": null,
+      "after_sha256": "62c2ca36c65cdb77c074f28f34100048ee5db075b61fe22449639e85e3ca13cf"
+    },
+    {
+      "path": "firmware/components/kira_web/kira_ota_http.c",
+      "before_sha256": null,
+      "after_sha256": "113d8780f10cdf830ed36b4ff6ecf93ecefecea7db925aaece7d5101f52efa78"
+    },
+    {
+      "path": "firmware/components/kira_web/kira_web.c",
+      "before_sha256": "a931f0fd1ba353fdb700dfaab54146321610a3a0f9ee1433e82596a238aea634",
+      "after_sha256": "fe805901a2bedc00908d1da8aba8fed0a9daf2438cef6d33874de3dea9eb13c6"
+    },
+    {
+      "path": "firmware/components/kira_web/kira_web_identity.c",
+      "before_sha256": "55f595381365ae85e76e07df19c55c5973595826de8dadf665edfef3286800c0",
+      "after_sha256": "0e0e0ce17fd6685bc7d953631e661cac66da27200db77c90af3c36b599a1cca5"
+    },
+    {
+      "path": "firmware/components/kira_web/kira_web_identity.h",
+      "before_sha256": "4c10fdded76100fd2ec8377f9039a9889adcf89fb61d3c795843553cbfc283ca",
+      "after_sha256": "c560d5bbcfa9d95df1f938d90c4d9f135e2c88c86d82fcc5de8d7f78d5583666"
+    },
+    {
+      "path": "firmware/main/CMakeLists.txt",
+      "before_sha256": "7eb2650d28610f19c27e9a3994e355aaf57fb29641503ec677c39c9aedfc146f",
+      "after_sha256": "86784a542137a8a90ffd4eaa0479502a67aaed8624faa8fcdb228c92f8fcd393"
+    },
+    {
+      "path": "firmware/main/main.c",
+      "before_sha256": "8466b0d02dfce00aa707f8a616668b76b6b84d67ab153ed776c1451eda3df10f",
+      "after_sha256": "39c302944bb037e179aff5e980fb7ca0944e5a4587d1606abf90f0530b8a097d"
+    },
+    {
+      "path": "firmware/partitions.csv",
+      "before_sha256": "57a627d1c5f429de65cf3f8e4cb8a86a52e862e1058ac4f7a1fe069a280a552f",
+      "after_sha256": "b265f5b28dc4fc49f1eb672c510d149734ac968c2934bd19ba2532e61146760d"
+    },
+    {
+      "path": "firmware/sdkconfig.defaults",
+      "before_sha256": "4783bb26575609ca80835db70128c75a0f9765e1c2b248e59dfdb3031bf44984",
+      "after_sha256": "c4d9874c47a9393d69607399a36cccf1167df15b46a934b10b20eaee2f719827"
+    },
+    {
+      "path": "firmware/tests/audio_test.c",
+      "before_sha256": "3561cefea44b76870360be95d02fb1e673682bf71f571dcc796c05c1ede05d38",
+      "after_sha256": "88cc6562d414a3ff70dbe78bfe7065dbfa900ae285cefe783398b50a664bea89"
+    },
+    {
+      "path": "firmware/tests/check.sh",
+      "before_sha256": "573c311775879cec387f2e8fc41beb4a6eb7a015f1bac2f25a36285343090ff4",
+      "after_sha256": "6cde165501631cbc704c8b41f21fb80e8f44902b5abc12907758c43a0b1c81cb"
+    },
+    {
+      "path": "firmware/tests/config_store_test.c",
+      "before_sha256": "d6d8e909fe4c946c7219ba50047351892a19705499dca3effb8ec4f65f4a03be",
+      "after_sha256": "5297edfcf791b142eaa49797bca70aa587f669d3f3d2daa65f00f9edac4db49b"
+    },
+    {
+      "path": "firmware/tests/identity_lock_test.c",
+      "before_sha256": null,
+      "after_sha256": "1dc1ca88a3fd3dcafed42e3ec8e0526f386914709220384fb8c4b0bca54927da"
+    },
+    {
+      "path": "firmware/tests/ota-check.sh",
+      "before_sha256": null,
+      "after_sha256": "ffabbed20e10eb77b8fab9cf47c52e3be718f0af64920440c7135ea16dae3db5"
+    },
+    {
+      "path": "firmware/tests/ota_core_test.c",
+      "before_sha256": null,
+      "after_sha256": "e7e355c67f661b66f0c012158949203072c0a89e2baa7479aabdaff772c0f054"
+    },
+    {
+      "path": "firmware/tests/ota_http_test.c",
+      "before_sha256": null,
+      "after_sha256": "5276d993c2dc07c1ae98534aa7c8ea15f3e5805006f470d1aa0a5581dcfd8218"
+    },
+    {
+      "path": "firmware/tests/ota_platform_stubs.h",
+      "before_sha256": null,
+      "after_sha256": "ca348673cfa60b9134061aea2d5427fa2858300dec7368eef70b5aac7f3e2a60"
+    },
+    {
+      "path": "firmware/tests/power_test.c",
+      "before_sha256": "51147f3cfafdd1535fb4070eaae6cbf10948eedb17f59e8dbcf2f868824bac5d",
+      "after_sha256": "90f8063b72aaddd8fbebf82957acfa3065f285e207e03f14982e8ea51be4efc8"
+    },
+    {
+      "path": "firmware/tests/resource_model_test.c",
+      "before_sha256": null,
+      "after_sha256": "ccfb0930bd3294d6ce49426d93226feabf08b77905720eeac4f9de21f7fd7326"
+    },
+    {
+      "path": "firmware/tests/resource_storage_fixture.inc",
+      "before_sha256": null,
+      "after_sha256": "f8acd158f2074c54581b2bef3fc22a55051ca015a49d7c80f799d9970b296296"
+    },
+    {
+      "path": "firmware/tests/resource_storage_test.c",
+      "before_sha256": null,
+      "after_sha256": "bac6d8f273eadbf17cde4906723d2f08c32efc59d53279bc348765a82e2f99fa"
+    },
+    {
+      "path": "firmware/tests/voice_shutdown_test.c",
+      "before_sha256": "6a417c3c08152d2ffbdec86284cb25174d33e66a70bb604b7e03ca9a2afef01b",
+      "after_sha256": "1040aa92087f34f00cc4d480459b85db0323c56ec413ccbc09d821325d43f91c"
+    },
+    {
+      "path": "firmware/tests/web_handler_test.c",
+      "before_sha256": "502f498afdb54fd3993c63d25d5900e3091f33ab73ad1de5a741b54f4628f4e4",
+      "after_sha256": "2bdcfec6e34ffe895ca1861f7cee9e54d506d75d64be32240eab492d8799ba64"
+    },
+    {
+      "path": "firmware/tests/web_platform_stubs.h",
+      "before_sha256": "66934483d97f6e2d4924205304b670673fb9f539be4756da19f1b0d789db9f4e",
+      "after_sha256": "8057b74ea5a971b1807dbe28abf0dd760ce08d80a484d542e0755193b6fc8078"
+    },
+    {
+      "path": "scripts/build-firmware.sh",
+      "before_sha256": "bb5b449da3f53ec71ea746c3d614c59868e2fb5eb667d48c0839d8e169425064",
+      "after_sha256": "cddfd21113a3818e7052295b99c6c0d5c488959e76b7ed3cce973ed9235221c0"
+    },
+    {
+      "path": "scripts/pack_resources.py",
+      "before_sha256": null,
+      "after_sha256": "2fc2a5d7deecfddd1bd0f3db0c790244fe489c1c19a13d1e546d305d4c47ac92"
+    }
+  ]
+}

@@ -84,3 +84,15 @@ rules:
       - metavariable-regex:
           metavariable: $SECRET
           regex: '^(satellite_token|wifi_password|private_key|token|cookie|password)$'
+  - id: c.no-raw-firmware-write
+    languages: [c, cpp]
+    severity: ERROR
+    message: Use the verified SDK OTA transaction rather than direct flash writes.
+    metadata:
+      category: security
+      classification: firmware-verification-bypass-alert
+    pattern-either:
+      - pattern: esp_flash_write(...)
+      - pattern: spi_flash_write(...)
+      - pattern: esp_partition_write(...)
+      - pattern: esp_partition_write_raw(...)

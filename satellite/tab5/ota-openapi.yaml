@@ -1,0 +1,79 @@
+openapi: 3.1.0
+info:
+  title: TAB5 firmware administration
+  version: 0.3.1
+servers:
+  - url: https://satellite.example:8444
+security:
+  - administrationToken: []
+paths:
+  /api/firmware:
+    get:
+      summary: Read authenticated firmware state
+      description: Host must match the current device address and port.
+      responses:
+        '200':
+          description: Current image, resources, slot capacity and validation state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version: {type: string}
+                  build_id: {type: string, pattern: '^[0-9a-f]{64}$'}
+                  running_slot: {type: string, enum: [ota_0, ota_1]}
+                  assets_sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+                  slot_capacity: {type: integer}
+                  boot_validated: {type: boolean}
+                  signed_updates_required: {type: boolean}
+                  rollback_available: {type: boolean}
+                  updating: {type: boolean}
+                  received_bytes: {type: integer}
+        '401': {description: Missing credential, rejected Host or authentication cooldown}
+        '503': {description: Response allocation unavailable}
+    post:
+      summary: Verify and select a newer signed application
+      description: Requires exact Content Length, matching Host and HTTPS Origin. The total transfer deadline is 300 seconds. Socket waits are bounded to five seconds. Five authentication failures cause a sixty second cooldown.
+      parameters:
+        - in: header
+          name: Origin
+          required: true
+          schema: {type: string, format: uri}
+        - in: header
+          name: X-Kira-Request
+          required: true
+          schema: {type: string, const: '1'}
+        - in: header
+          name: X-Kira-Firmware-SHA256
+          required: true
+          schema: {type: string, pattern: '^[0-9a-fA-F]{64}$'}
+        - in: header
+          name: X-Kira-Assets-SHA256
+          required: true
+          schema: {type: string, pattern: '^[0-9a-fA-F]{64}$'}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary, maxLength: 5505024}
+      responses:
+        '202':
+          description: Candidate verified and selected. Restart is scheduled in two seconds. Startup confirmation remains required.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  restarting: {type: boolean}
+        '400': {description: Invalid headers, empty or oversized image}
+        '401': {description: Administration credential required or cooldown active}
+        '403': {description: Host, Origin or request marker rejected}
+        '409': {description: Resource incompatibility or maintenance unavailable}
+        '422': {description: Image, transfer, digest, project, version or signature verification failed}
+        '503': {description: Response allocation unavailable}
+components:
+  securitySchemes:
+    administrationToken:
+      type: http
+      scheme: bearer
+      description: Dedicated random 64 character lowercase hexadecimal administration token. The existing household voice token is not accepted.

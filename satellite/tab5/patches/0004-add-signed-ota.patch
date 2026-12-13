@@ -1,0 +1,2051 @@
+--- a/.gitignore
++++ b/.gitignore
+@@ -24,0 +25,5 @@
++
++.ota-private/
++firmware/build-bootstrap/
++firmware/components/kira_assets/kira_assets_storage.inc
++firmware/components/kira_assets/resource-pack.json
+--- a/README.md
++++ b/README.md
+@@ -30,0 +31,20 @@
++
++## Signed firmware updates
++
++Firmware **0.3.1** supports signed application updates through an authenticated
++HTTPS administration listener on port 8444. A controlled first USB migration
++creates two application slots and relocates shared immutable resources. Default
++settings and facial profiles retain their original partition addresses. Keep a
++private full flash backup before changing the partition table. Never use a whole
++device erase or generic flash arguments for this migration.
++
++The existing build helper now generates the resource pack and signs application
++images using the private ignored `.ota-private/ota-signing-key.pem` file. No
++hardware Secure Boot or flash encryption fuses are changed. SDK image verification
++and startup rollback protect OTA transactions. Preserve the private signing key
++and dedicated administration token outside source control.
++
++The HomeCortex integration archive contains the complete source identities,
++operator CLI, API contract and deployment guide under `satellite/tab5/OTA.md`.
++Updates that change shared models or resource data require USB migration. Existing
++bounded voice dialogue and certificate preservation corrections remain included.
+--- a/firmware/CMakeLists.txt
++++ b/firmware/CMakeLists.txt
+@@ -3 +3,7 @@
+-set(PROJECT_VER "0.2.38")
++set(PROJECT_VER "0.3.1")
++if(DEFINED KIRA_FIRMWARE_VERSION)
++    if(NOT KIRA_FIRMWARE_VERSION MATCHES "^[0-9]+[.][0-9]+[.][0-9]+$")
++        message(FATAL_ERROR "The firmware version must contain three numeric components")
++    endif()
++    set(PROJECT_VER "${KIRA_FIRMWARE_VERSION}")
++endif()
+--- a/firmware/components/kira_assets/CMakeLists.txt
++++ b/firmware/components/kira_assets/CMakeLists.txt
+@@ -2,2 +2,4 @@
+-if(NOT EXISTS "${CMAKE_CURRENT_LIST_DIR}/assets.cmake")
+-    message(FATAL_ERROR "Run node --experimental-strip-types scripts/prepare-firmware-assets.mjs from the repository root first")
++# Copyright (c) 2026 Emmanuel COLUSSI
++# SPDX-License-Identifier: MIT
++if(NOT EXISTS "${CMAKE_CURRENT_LIST_DIR}/kira_assets_storage.inc")
++    message(FATAL_ERROR "Run the firmware build helper to prepare the resource pack")
+@@ -5,3 +7,2 @@
+-include("${CMAKE_CURRENT_LIST_DIR}/assets.cmake")
+-idf_component_register(SRCS "kira_assets.c" INCLUDE_DIRS "include"
+-    REQUIRES kira_animation EMBED_FILES ${KIRA_ASSET_FILES})
++idf_component_register(SRCS "kira_assets.c" "kira_resource_model.c" INCLUDE_DIRS "include"
++    REQUIRES kira_animation esp_common PRIV_REQUIRES spi_flash mbedtls esp_partition)
+--- a/firmware/components/kira_assets/include/kira_assets.h
++++ b/firmware/components/kira_assets/include/kira_assets.h
+@@ -3,0 +4 @@
++#include "esp_err.h"
+@@ -29 +30 @@
+-extern const kira_blob_t kira_base;
++extern kira_blob_t kira_base;
+@@ -31,3 +32,3 @@
+-extern const kira_blob_t kira_mouth_frames[KIRA_MOUTH_COUNT];
+-extern const kira_blob_t kira_eyes_frames[2];
+-extern const kira_message_t kira_messages[KIRA_MESSAGE_COUNT];
++extern kira_blob_t kira_mouth_frames[KIRA_MOUTH_COUNT];
++extern kira_blob_t kira_eyes_frames[2];
++extern kira_message_t kira_messages[KIRA_MESSAGE_COUNT];
+@@ -35 +36,2 @@
+-// Embedded blobs remain owned by flash for the application's lifetime.
++// Resource descriptors are initialized before audio and display startup.
++// Their data remains owned by the immutable mapped resource partition.
+@@ -36,0 +39,3 @@
++
++esp_err_t kira_assets_init(void);
++const uint8_t* kira_assets_sha256(void);
+--- /dev/null
++++ b/firmware/components/kira_assets/include/kira_resource_model.h
+@@ -0,0 +1,16 @@
++// Author: Emmanuel COLUSSI
++// Copyright (c) 2026 Emmanuel COLUSSI
++// SPDX-License-Identifier: MIT
++#pragma once
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++
++typedef struct
++{
++    const uint8_t* data;
++    size_t size;
++} kira_resource_view_t;
++
++bool kira_resource_validate(const uint8_t* data, size_t capacity, unsigned expected_count);
++bool kira_resource_read(const uint8_t* data, size_t capacity, unsigned index, kira_resource_view_t* view);
+--- a/firmware/components/kira_assets/kira_assets.c
++++ b/firmware/components/kira_assets/kira_assets.c
+@@ -1,0 +2,2 @@
++// Copyright (c) 2026 Emmanuel COLUSSI
++// SPDX-License-Identifier: MIT
+@@ -3 +5,60 @@
+-#include "kira_assets_generated.inc"
++#include "kira_resource_model.h"
++#include "esp_partition.h"
++#include "mbedtls/sha256.h"
++#include <string.h>
++#ifndef KIRA_RESOURCE_METADATA
++#define KIRA_RESOURCE_METADATA "kira_assets_storage.inc"
++#endif
++#include KIRA_RESOURCE_METADATA
++
++static const void* resource_memory;
++static esp_partition_mmap_handle_t resource_mapping;
++
++const uint8_t* kira_assets_sha256(void)
++{
++    return resource_expected_sha256;
++}
++
++static bool assign_blob(unsigned index, kira_blob_t* blob)
++{
++    kira_resource_view_t view;
++    if (!kira_resource_read(resource_memory, KIRA_RESOURCE_PACK_SIZE, index, &view))
++        return false;
++    *blob = (kira_blob_t) { view.data, view.data + view.size };
++    return true;
++}
++
++esp_err_t kira_assets_init(void)
++{
++    if (resource_memory)
++        return ESP_OK;
++    const esp_partition_t* partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
++        ESP_PARTITION_SUBTYPE_ANY, "kira_assets");
++    if (!partition || partition->size < KIRA_RESOURCE_PACK_SIZE)
++        return ESP_ERR_INVALID_SIZE;
++    esp_err_t error = esp_partition_mmap(partition, 0, KIRA_RESOURCE_PACK_SIZE,
++        ESP_PARTITION_MMAP_DATA, &resource_memory, &resource_mapping);
++    if (error != ESP_OK)
++        return error;
++    uint8_t digest[32];
++    if (!kira_resource_validate(resource_memory, KIRA_RESOURCE_PACK_SIZE, 13)
++        || mbedtls_sha256(resource_memory, KIRA_RESOURCE_PACK_SIZE, digest, 0)
++        || memcmp(digest, resource_expected_sha256, sizeof(digest)))
++        goto invalid;
++    if (!assign_blob(0, &kira_base))
++        goto invalid;
++    for (unsigned index = 0; index < KIRA_MOUTH_COUNT; ++index)
++        if (!assign_blob(index + 1, &kira_mouth_frames[index]))
++            goto invalid;
++    for (unsigned index = 0; index < 2; ++index)
++        if (!assign_blob(index + 8, &kira_eyes_frames[index]))
++            goto invalid;
++    for (unsigned index = 0; index < KIRA_MESSAGE_COUNT; ++index)
++        if (!assign_blob(index + 10, &kira_messages[index].pcm))
++            goto invalid;
++    return ESP_OK;
++invalid:
++    esp_partition_munmap(resource_mapping);
++    resource_memory = NULL;
++    return ESP_ERR_INVALID_RESPONSE;
++}
+--- /dev/null
++++ b/firmware/components/kira_assets/kira_resource_model.c
+@@ -0,0 +1,49 @@
++// Author: Emmanuel COLUSSI
++// Copyright (c) 2026 Emmanuel COLUSSI
++// SPDX-License-Identifier: MIT
++#include "kira_resource_model.h"
++#include <string.h>
++
++static uint32_t read_word(const uint8_t* data)
++{
++    return (uint32_t)data[0] | (uint32_t)data[1] << 8 | (uint32_t)data[2] << 16 | (uint32_t)data[3] << 24;
++}
++
++bool kira_resource_validate(const uint8_t* data, size_t capacity, unsigned expected_count)
++{
++    if (!data || capacity < 32 || !expected_count || expected_count > 64
++        || memcmp(data, "KIRAAS01", 8) || read_word(data + 8) != 1
++        || read_word(data + 12) != expected_count || read_word(data + 20) != 32
++        || read_word(data + 24) != 32 + expected_count * 16 || read_word(data + 28))
++        return false;
++    uint32_t total = read_word(data + 16);
++    uint32_t payload = read_word(data + 24);
++    if (total > capacity || total < payload)
++        return false;
++    uint64_t previous_end = payload;
++    for (unsigned index = 0; index < expected_count; ++index)
++    {
++        const uint8_t* entry = data + 32 + index * 16;
++        uint32_t offset = read_word(entry + 4);
++        uint32_t length = read_word(entry + 8);
++        uint64_t end = (uint64_t)offset + length;
++        if (read_word(entry) != index || read_word(entry + 12) || !length
++            || length % 2 || offset % 16 || offset < previous_end || end > total)
++            return false;
++        previous_end = end;
++    }
++    return true;
++}
++
++bool kira_resource_read(const uint8_t* data, size_t capacity, unsigned index, kira_resource_view_t* view)
++{
++    if (!view || !data || capacity < 32)
++        return false;
++    uint32_t count = read_word(data + 12);
++    if (index >= count || !kira_resource_validate(data, capacity, count))
++        return false;
++    const uint8_t* entry = data + 32 + index * 16;
++    view->data = data + read_word(entry + 4);
++    view->size = read_word(entry + 8);
++    return true;
++}
+--- a/firmware/components/kira_audio/CMakeLists.txt
++++ b/firmware/components/kira_audio/CMakeLists.txt
+@@ -3 +3 @@
+-    REQUIRES esp_common PRIV_REQUIRES kira_config kira_assets m5stack_tab5 esp_timer esp-sr)
++    REQUIRES esp_common PRIV_REQUIRES kira_maintenance kira_config kira_assets m5stack_tab5 esp_timer esp-sr)
+--- a/firmware/components/kira_audio/kira_audio.c
++++ b/firmware/components/kira_audio/kira_audio.c
+@@ -2,0 +3 @@
++#include "kira_maintenance.h"
+@@ -230,0 +232 @@
++    if (message != STOP_MESSAGE && kira_maintenance_owner() == KIRA_MAINTENANCE_OTA) return ESP_ERR_INVALID_STATE;
+@@ -306,0 +309 @@
++    if (kira_maintenance_owner() == KIRA_MAINTENANCE_OTA) return ESP_ERR_INVALID_STATE;
+@@ -337,0 +341 @@
++    if (kira_maintenance_owner() == KIRA_MAINTENANCE_OTA) return ESP_ERR_INVALID_STATE;
+--- a/firmware/components/kira_config/CMakeLists.txt
++++ b/firmware/components/kira_config/CMakeLists.txt
+@@ -3 +3 @@
+-    REQUIRES esp_common kira_i18n PRIV_REQUIRES nvs_flash esp_system esp_hw_support bootloader_support)
++    REQUIRES esp_common kira_i18n PRIV_REQUIRES kira_maintenance nvs_flash esp_system esp_hw_support bootloader_support)
+--- a/firmware/components/kira_config/kira_config.c
++++ b/firmware/components/kira_config/kira_config.c
+@@ -2,0 +3 @@
++#include "kira_maintenance.h"
+@@ -48,0 +50,2 @@
++        {
++            kira_maintenance_release(KIRA_MAINTENANCE_CONFIG);
+@@ -49,0 +53 @@
++        }
+@@ -157,0 +162,2 @@
++    if (!kira_maintenance_claim(KIRA_MAINTENANCE_CONFIG))
++        return ESP_ERR_INVALID_STATE;
+@@ -158,0 +165,2 @@
++    {
++        kira_maintenance_release(KIRA_MAINTENANCE_CONFIG);
+@@ -159,0 +168 @@
++    }
+@@ -162,0 +172 @@
++        kira_maintenance_release(KIRA_MAINTENANCE_CONFIG);
+--- /dev/null
++++ b/firmware/components/kira_maintenance/CMakeLists.txt
+@@ -0,0 +1,5 @@
++# Author: Emmanuel COLUSSI
++# Copyright (c) 2026 Emmanuel COLUSSI
++# SPDX-License-Identifier: MIT
++idf_component_register(SRCS "kira_maintenance.c" INCLUDE_DIRS "include"
++    REQUIRES freertos PRIV_REQUIRES log)
+--- /dev/null
++++ b/firmware/components/kira_maintenance/include/kira_maintenance.h
+@@ -0,0 +1,24 @@
++// Author: Emmanuel COLUSSI
++// Copyright (c) 2026 Emmanuel COLUSSI
++// SPDX-License-Identifier: MIT
++#pragma once
++#include <stdbool.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++typedef enum
++{
++    KIRA_MAINTENANCE_NONE,
++    KIRA_MAINTENANCE_CONFIG,
++    KIRA_MAINTENANCE_POWER,
++    KIRA_MAINTENANCE_OTA
++} kira_maintenance_owner_t;
++
++bool kira_maintenance_claim(kira_maintenance_owner_t owner);
++void kira_maintenance_release(kira_maintenance_owner_t owner);
++kira_maintenance_owner_t kira_maintenance_owner(void);
++
++#ifdef __cplusplus
++}
++#endif
+--- /dev/null
++++ b/firmware/components/kira_maintenance/kira_maintenance.c
+@@ -0,0 +1,40 @@
++// Author: Emmanuel COLUSSI
++// Copyright (c) 2026 Emmanuel COLUSSI
++// SPDX-License-Identifier: MIT
++#include "kira_maintenance.h"
++#include "freertos/FreeRTOS.h"
++#include "esp_log.h"
++
++static portMUX_TYPE owner_lock = portMUX_INITIALIZER_UNLOCKED;
++static kira_maintenance_owner_t current_owner;
++
++bool kira_maintenance_claim(kira_maintenance_owner_t owner)
++{
++    if (owner <= KIRA_MAINTENANCE_NONE || owner > KIRA_MAINTENANCE_OTA)
++        return false;
++    portENTER_CRITICAL(&owner_lock);
++    bool accepted = current_owner == KIRA_MAINTENANCE_NONE;
++    if (accepted)
++        current_owner = owner;
++    portEXIT_CRITICAL(&owner_lock);
++    return accepted;
++}
++
++void kira_maintenance_release(kira_maintenance_owner_t owner)
++{
++    portENTER_CRITICAL(&owner_lock);
++    bool accepted = owner != KIRA_MAINTENANCE_NONE && current_owner == owner;
++    if (accepted)
++        current_owner = KIRA_MAINTENANCE_NONE;
++    portEXIT_CRITICAL(&owner_lock);
++    if (!accepted)
++        ESP_LOGE("kira_maintenance", "Maintenance ownership release was rejected");
++}
++
++kira_maintenance_owner_t kira_maintenance_owner(void)
++{
++    portENTER_CRITICAL(&owner_lock);
++    kira_maintenance_owner_t owner = current_owner;
++    portEXIT_CRITICAL(&owner_lock);
++    return owner;
++}
+--- /dev/null
++++ b/firmware/components/kira_ota/CMakeLists.txt
+@@ -0,0 +1,5 @@
++# Author: Emmanuel COLUSSI
++# Copyright (c) 2026 Emmanuel COLUSSI
++# SPDX-License-Identifier: MIT
++idf_component_register(SRCS "kira_ota.c" "kira_ota_model.c" INCLUDE_DIRS "include"
++    REQUIRES esp_common PRIV_REQUIRES kira_maintenance app_update esp_app_format esp_timer freertos mbedtls nvs_flash)
+--- /dev/null
++++ b/firmware/components/kira_ota/include/kira_ota.h
+@@ -0,0 +1,41 @@
++// Author: Emmanuel COLUSSI
++// Copyright (c) 2026 Emmanuel COLUSSI
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "esp_err.h"
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++typedef struct
++{
++    bool configured;
++    bool active;
++    bool validated;
++    bool pending_reboot;
++    size_t expected_bytes;
++    size_t received_bytes;
++} kira_ota_state_t;
++
++esp_err_t kira_ota_init(void);
++void kira_ota_mark_local_ready(bool ready);
++void kira_ota_mark_service_ready(bool ready);
++bool kira_ota_authenticate(const char* token);
++bool kira_ota_in_progress(void);
++kira_ota_state_t kira_ota_snapshot(void);
++esp_err_t kira_ota_begin(size_t length, const uint8_t expected_digest[32]);
++esp_err_t kira_ota_write(const uint8_t* data, size_t length);
++esp_err_t kira_ota_finish(void);
++void kira_ota_abort(void);
++bool kira_ota_decode_digest(const char* text, uint8_t digest[32]);
++void kira_ota_encode_digest(const uint8_t digest[32], char text[65]);
++bool kira_ota_version_newer(const char* candidate, const char* current);
++
++#ifdef __cplusplus
++}
++#endif
+--- /dev/null
++++ b/firmware/components/kira_ota/kira_ota.c
+@@ -0,0 +1,321 @@
++// Author: Emmanuel COLUSSI
++// Copyright (c) 2026 Emmanuel COLUSSI
++// SPDX-License-Identifier: MIT
++#include "kira_ota.h"
++#include "kira_maintenance.h"
++#include "sdkconfig.h"
++#include "esp_app_desc.h"
++#include "esp_image_format.h"
++#include "esp_ota_ops.h"
++#include "esp_log.h"
++#include "esp_system.h"
++#include "esp_timer.h"
++#include "freertos/FreeRTOS.h"
++#include "freertos/semphr.h"
++#include "freertos/task.h"
++#include "mbedtls/constant_time.h"
++#include "mbedtls/platform_util.h"
++#include "mbedtls/sha256.h"
++#include "nvs.h"
++#include "nvs_flash.h"
++#include <string.h>
++
++#if defined(ESP_PLATFORM) && (!CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE || !CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT || CONFIG_SECURE_BOOT)
++#error "OTA requires software signature verification and rollback without hardware fuse changes"
++#endif
++
++#define IMAGE_PREFIX_SIZE (sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t) + sizeof(esp_app_desc_t))
++static const char* TAG = "kira_ota";
++static portMUX_TYPE state_lock = portMUX_INITIALIZER_UNLOCKED;
++static SemaphoreHandle_t writer;
++static kira_ota_state_t state;
++static uint8_t credential_digest[32], expected_digest[32], prefix[IMAGE_PREFIX_SIZE];
++static mbedtls_sha256_context image_hash;
++static const esp_partition_t* destination;
++static esp_ota_handle_t update_handle;
++static bool handle_open, header_validated, local_ready, service_ready, needs_validation;
++static size_t prefix_bytes;
++static int64_t started_us, restart_us;
++
++kira_ota_state_t kira_ota_snapshot(void)
++{
++    portENTER_CRITICAL(&state_lock);
++    kira_ota_state_t snapshot = state;
++    portEXIT_CRITICAL(&state_lock);
++    return snapshot;
++}
++
++bool kira_ota_in_progress(void)
++{
++    return kira_maintenance_owner() == KIRA_MAINTENANCE_OTA;
++}
++
++void kira_ota_mark_local_ready(bool ready)
++{
++    portENTER_CRITICAL(&state_lock);
++    local_ready = ready;
++    portEXIT_CRITICAL(&state_lock);
++}
++
++void kira_ota_mark_service_ready(bool ready)
++{
++    portENTER_CRITICAL(&state_lock);
++    service_ready = ready;
++    portEXIT_CRITICAL(&state_lock);
++}
++
++static void recover_boot(void)
++{
++    esp_err_t error = esp_ota_mark_app_invalid_rollback_and_reboot();
++    if (error != ESP_OK)
++        ESP_LOGE(TAG, "Rollback request failed: %s", esp_err_to_name(error));
++    esp_restart();
++}
++
++static void service_tick(void)
++{
++    int64_t elapsed = esp_timer_get_time() - started_us;
++    portENTER_CRITICAL(&state_lock);
++    bool restart = state.pending_reboot && esp_timer_get_time() >= restart_us;
++    bool ready = local_ready && service_ready;
++    bool validate = needs_validation;
++    portEXIT_CRITICAL(&state_lock);
++    if (restart)
++    {
++        esp_restart();
++        return;
++    }
++    if (!validate)
++        return;
++    if (ready && elapsed >= 10000000)
++    {
++        esp_err_t error = esp_ota_mark_app_valid_cancel_rollback();
++        if (error == ESP_OK)
++        {
++            portENTER_CRITICAL(&state_lock);
++            needs_validation = false;
++            state.validated = true;
++            portEXIT_CRITICAL(&state_lock);
++            ESP_LOGI(TAG, "Application startup validation passed");
++            return;
++        }
++        ESP_LOGE(TAG, "Application confirmation failed: %s", esp_err_to_name(error));
++    }
++    else if (elapsed < 60000000)
++        return;
++    ESP_LOGE(TAG, "Application startup validation failed");
++    recover_boot();
++}
++
++static void service_worker(void* argument)
++{
++    (void)argument;
++    for (;;)
++    {
++        service_tick();
++        vTaskDelay(pdMS_TO_TICKS(250));
++    }
++}
++
++esp_err_t kira_ota_init(void)
++{
++    if (writer)
++        return ESP_ERR_INVALID_STATE;
++    started_us = esp_timer_get_time();
++    esp_ota_img_states_t image_state = ESP_OTA_IMG_UNDEFINED;
++    esp_err_t error = esp_ota_get_state_partition(esp_ota_get_running_partition(), &image_state);
++    needs_validation = error == ESP_OK && image_state == ESP_OTA_IMG_PENDING_VERIFY;
++    state.validated = error == ESP_OK && image_state == ESP_OTA_IMG_VALID;
++    writer = xSemaphoreCreateMutex();
++    if (!writer)
++    {
++        if (needs_validation)
++            recover_boot();
++        return ESP_ERR_NO_MEM;
++    }
++    if (xTaskCreate(service_worker, "kira_ota", 4096, NULL, 1, NULL) != pdPASS)
++    {
++        if (needs_validation)
++            recover_boot();
++        return ESP_ERR_NO_MEM;
++    }
++    error = nvs_flash_init_partition("ota_auth");
++    if (error != ESP_OK)
++        return error;
++    nvs_handle_t storage;
++    error = nvs_open_from_partition("ota_auth", "access", NVS_READONLY, &storage);
++    if (error != ESP_OK)
++        return error;
++    size_t length = sizeof(credential_digest);
++    error = nvs_get_blob(storage, "token_sha256", credential_digest, &length);
++    nvs_close(storage);
++    if (error != ESP_OK || length != sizeof(credential_digest))
++        return ESP_ERR_INVALID_STATE;
++    portENTER_CRITICAL(&state_lock);
++    state.configured = true;
++    portEXIT_CRITICAL(&state_lock);
++    return ESP_OK;
++}
++
++bool kira_ota_authenticate(const char* token)
++{
++    uint8_t decoded[32], digest[32];
++    if (!kira_ota_snapshot().configured || !kira_ota_decode_digest(token, decoded))
++        return false;
++    int error = mbedtls_sha256((const unsigned char*)token, 64, digest, 0);
++    bool accepted = !error && !mbedtls_ct_memcmp(digest, credential_digest, sizeof(digest));
++    mbedtls_platform_zeroize(digest, sizeof(digest));
++    mbedtls_platform_zeroize(decoded, sizeof(decoded));
++    return accepted;
++}
++
++static void release_writer(bool committed)
++{
++    mbedtls_sha256_free(&image_hash);
++    prefix_bytes = 0;
++    header_validated = false;
++    portENTER_CRITICAL(&state_lock);
++    state.active = committed;
++    state.pending_reboot = committed;
++    restart_us = committed ? esp_timer_get_time() + 2000000 : 0;
++    portEXIT_CRITICAL(&state_lock);
++    if (!committed)
++        kira_maintenance_release(KIRA_MAINTENANCE_OTA);
++    if (xSemaphoreGive(writer) != pdTRUE)
++        ESP_LOGE(TAG, "Writer ownership release failed");
++}
++
++void kira_ota_abort(void)
++{
++    kira_ota_state_t snapshot = kira_ota_snapshot();
++    if (!snapshot.active || snapshot.pending_reboot)
++        return;
++    if (handle_open)
++    {
++        esp_err_t error = esp_ota_abort(update_handle);
++        if (error != ESP_OK)
++            ESP_LOGE(TAG, "Candidate cleanup failed: %s", esp_err_to_name(error));
++        handle_open = false;
++    }
++    release_writer(false);
++}
++
++esp_err_t kira_ota_begin(size_t length, const uint8_t digest[32])
++{
++    kira_ota_state_t snapshot = kira_ota_snapshot();
++    if (!writer || !snapshot.configured || !snapshot.validated || snapshot.active)
++        return ESP_ERR_INVALID_STATE;
++    if (xSemaphoreTake(writer, 0) != pdTRUE)
++        return ESP_ERR_INVALID_STATE;
++    snapshot = kira_ota_snapshot();
++    if (snapshot.active || !snapshot.validated)
++    {
++        if (xSemaphoreGive(writer) != pdTRUE)
++            ESP_LOGE(TAG, "Writer ownership release failed");
++        return ESP_ERR_INVALID_STATE;
++    }
++    destination = esp_ota_get_next_update_partition(NULL);
++    if (!destination || destination == esp_ota_get_running_partition()
++        || !digest || length < IMAGE_PREFIX_SIZE || length > destination->size)
++    {
++        if (xSemaphoreGive(writer) != pdTRUE)
++            ESP_LOGE(TAG, "Writer ownership release failed");
++        return ESP_ERR_INVALID_SIZE;
++    }
++    if (!kira_maintenance_claim(KIRA_MAINTENANCE_OTA))
++    {
++        if (xSemaphoreGive(writer) != pdTRUE)
++            ESP_LOGE(TAG, "Writer ownership release failed");
++        return ESP_ERR_INVALID_STATE;
++    }
++    portENTER_CRITICAL(&state_lock);
++    state.active = true;
++    state.expected_bytes = length;
++    state.received_bytes = 0;
++    portEXIT_CRITICAL(&state_lock);
++    memcpy(expected_digest, digest, sizeof(expected_digest));
++    prefix_bytes = 0;
++    header_validated = false;
++    mbedtls_sha256_init(&image_hash);
++    esp_err_t error = esp_ota_begin(destination, length, &update_handle);
++    handle_open = error == ESP_OK;
++    if (error == ESP_OK && mbedtls_sha256_starts(&image_hash, 0))
++        error = ESP_FAIL;
++    if (error != ESP_OK)
++        kira_ota_abort();
++    return error;
++}
++
++static bool validate_prefix(void)
++{
++    esp_app_desc_t description;
++    memcpy(&description, prefix + sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t), sizeof(description));
++    if (prefix[0] != ESP_IMAGE_HEADER_MAGIC || description.magic_word != ESP_APP_DESC_MAGIC_WORD
++        || memcmp(description.project_name, "kira_tab5", sizeof("kira_tab5"))
++        || !memchr(description.version, 0, sizeof(description.version)))
++        return false;
++    return kira_ota_version_newer(description.version, esp_app_get_description()->version);
++}
++
++esp_err_t kira_ota_write(const uint8_t* data, size_t length)
++{
++    kira_ota_state_t snapshot = kira_ota_snapshot();
++    if (!snapshot.active || snapshot.pending_reboot || !handle_open)
++        return ESP_ERR_INVALID_STATE;
++    if (!data || !length || length > snapshot.expected_bytes - snapshot.received_bytes
++        || mbedtls_sha256_update(&image_hash, data, length))
++        goto invalid;
++    size_t copied = 0;
++    if (!header_validated)
++    {
++        copied = sizeof(prefix) - prefix_bytes;
++        if (copied > length)
++            copied = length;
++        memcpy(prefix + prefix_bytes, data, copied);
++        prefix_bytes += copied;
++        if (prefix_bytes == sizeof(prefix))
++        {
++            if (!validate_prefix() || esp_ota_write(update_handle, prefix, sizeof(prefix)) != ESP_OK)
++                goto invalid;
++            header_validated = true;
++        }
++    }
++    if (header_validated && length > copied
++        && esp_ota_write(update_handle, data + copied, length - copied) != ESP_OK)
++        goto invalid;
++    portENTER_CRITICAL(&state_lock);
++    state.received_bytes += length;
++    portEXIT_CRITICAL(&state_lock);
++    return ESP_OK;
++invalid:
++    kira_ota_abort();
++    return ESP_ERR_INVALID_RESPONSE;
++}
++
++esp_err_t kira_ota_finish(void)
++{
++    kira_ota_state_t snapshot = kira_ota_snapshot();
++    if (!snapshot.active || snapshot.pending_reboot || !handle_open)
++        return ESP_ERR_INVALID_STATE;
++    uint8_t digest[32];
++    if (!header_validated || snapshot.received_bytes != snapshot.expected_bytes
++        || mbedtls_sha256_finish(&image_hash, digest)
++        || mbedtls_ct_memcmp(digest, expected_digest, sizeof(digest)))
++        goto invalid;
++    esp_err_t error = esp_ota_end(update_handle);
++    handle_open = false;
++    if (error != ESP_OK)
++        goto invalid;
++    esp_app_desc_t description;
++    if (esp_ota_get_partition_description(destination, &description) != ESP_OK
++        || memcmp(description.project_name, "kira_tab5", sizeof("kira_tab5")))
++        goto invalid;
++    error = esp_ota_set_boot_partition(destination);
++    if (error != ESP_OK)
++        goto invalid;
++    release_writer(true);
++    return ESP_OK;
++invalid:
++    kira_ota_abort();
++    return ESP_ERR_INVALID_RESPONSE;
++}
+--- /dev/null
++++ b/firmware/components/kira_ota/kira_ota_model.c
+@@ -0,0 +1,74 @@
++// Author: Emmanuel COLUSSI
++// Copyright (c) 2026 Emmanuel COLUSSI
++// SPDX-License-Identifier: MIT
++#include "kira_ota.h"
++#include <string.h>
++
++static int hex_value(unsigned char value)
++{
++    if (value >= '0' && value <= '9') return value - '0';
++    if (value >= 'a' && value <= 'f') return value - 'a' + 10;
++    if (value >= 'A' && value <= 'F') return value - 'A' + 10;
++    return -1;
++}
++
++bool kira_ota_decode_digest(const char* text, uint8_t digest[32])
++{
++    if (!text || !digest || strlen(text) != 64)
++        return false;
++    uint8_t decoded[32];
++    for (unsigned index = 0; index < sizeof(decoded); ++index)
++    {
++        int first = hex_value((unsigned char)text[2 * index]);
++        int second = hex_value((unsigned char)text[2 * index + 1]);
++        if (first < 0 || second < 0)
++            return false;
++        decoded[index] = (uint8_t)((first << 4) | second);
++    }
++    memcpy(digest, decoded, sizeof(decoded));
++    return true;
++}
++
++void kira_ota_encode_digest(const uint8_t digest[32], char text[65])
++{
++    static const char hex[] = "0123456789abcdef";
++    for (unsigned index = 0; index < 32; ++index)
++    {
++        text[2 * index] = hex[digest[index] >> 4];
++        text[2 * index + 1] = hex[digest[index] & 15];
++    }
++    text[64] = 0;
++}
++
++static bool parse_version(const char* text, unsigned result[3])
++{
++    if (!text)
++        return false;
++    for (unsigned part = 0; part < 3; ++part)
++    {
++        unsigned value = 0;
++        if (*text < '0' || *text > '9')
++            return false;
++        do
++        {
++            value = value * 10 + (unsigned)(*text++ - '0');
++            if (value > 65535)
++                return false;
++        } while (*text >= '0' && *text <= '9');
++        result[part] = value;
++        if (part < 2 && *text++ != '.')
++            return false;
++    }
++    return *text == 0;
++}
++
++bool kira_ota_version_newer(const char* candidate, const char* current)
++{
++    unsigned next[3], running[3];
++    if (!parse_version(candidate, next) || !parse_version(current, running))
++        return false;
++    for (unsigned part = 0; part < 3; ++part)
++        if (next[part] != running[part])
++            return next[part] > running[part];
++    return false;
++}
+--- a/firmware/components/kira_power/CMakeLists.txt
++++ b/firmware/components/kira_power/CMakeLists.txt
+@@ -3 +3 @@
+-    PRIV_REQUIRES kira_config kira_audio kira_voice kira_face m5stack_tab5 esp_driver_i2c esp_timer esp_io_expander_pi4ioe5v6408)
++    PRIV_REQUIRES kira_maintenance kira_config kira_audio kira_voice kira_face m5stack_tab5 esp_driver_i2c esp_timer esp_io_expander_pi4ioe5v6408)
+--- a/firmware/components/kira_power/kira_power.c
++++ b/firmware/components/kira_power/kira_power.c
+@@ -2,0 +3 @@
++#include "kira_maintenance.h"
+@@ -126,0 +128 @@
++    kira_maintenance_release(KIRA_MAINTENANCE_POWER);
+@@ -132 +134 @@
+-    if (settings_busy())
++    if (settings_busy() || !kira_maintenance_claim(KIRA_MAINTENANCE_POWER))
+@@ -137,0 +140 @@
++        kira_maintenance_release(KIRA_MAINTENANCE_POWER);
+@@ -146,0 +150 @@
++        kira_maintenance_release(KIRA_MAINTENANCE_POWER);
+--- a/firmware/components/kira_voice/kira_voice.c
++++ b/firmware/components/kira_voice/kira_voice.c
+@@ -247 +247 @@
+-    if (active && (!requests || state.busy || requests_suspended))
++    if (active && (!requests || state.busy || requests_suspended || configuration_active))
+--- a/firmware/components/kira_web/CMakeLists.txt
++++ b/firmware/components/kira_web/CMakeLists.txt
+@@ -2 +2 @@
+-idf_component_register(SRCS "kira_web.c" "kira_web_model.c" "kira_web_identity.c"
++idf_component_register(SRCS "kira_web.c" "kira_web_model.c" "kira_web_identity.c" "kira_identity_lock.c" "kira_http.c" "kira_ota_http.c"
+@@ -4 +4 @@
+-    PRIV_REQUIRES kira_config kira_network kira_voice esp_https_server esp_timer mbedtls nvs_flash lwip json heap
++    PRIV_REQUIRES kira_ota kira_assets app_update esp_app_format kira_config kira_network kira_voice esp_https_server esp_timer mbedtls nvs_flash lwip json heap
+--- a/firmware/components/kira_web/include/kira_web.h
++++ b/firmware/components/kira_web/include/kira_web.h
+@@ -17,0 +18,2 @@
++
++esp_err_t kira_web_ota_init(void);
+--- /dev/null
++++ b/firmware/components/kira_web/kira_http.c
+@@ -0,0 +1,88 @@
++// Author: Emmanuel COLUSSI
++// Copyright (c) 2026 Emmanuel COLUSSI
++// SPDX-License-Identifier: MIT
++#include "kira_http.h"
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++void kira_http_erase(void* data, size_t size)
++{
++    volatile unsigned char* byte = data;
++    while (size--)
++        *byte++ = 0;
++}
++
++esp_err_t kira_http_headers(httpd_req_t* request)
++{
++    static const char* names[] = { "Cache-Control", "X-Content-Type-Options", "Referrer-Policy", "Content-Security-Policy" };
++    static const char* values[] = { "no-store", "nosniff", "no-referrer",
++        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" };
++    for (unsigned index = 0; index < sizeof(names) / sizeof(names[0]); ++index)
++    {
++        esp_err_t error = httpd_resp_set_hdr(request, names[index], values[index]);
++        if (error != ESP_OK)
++            return error;
++    }
++    return ESP_OK;
++}
++
++esp_err_t kira_http_json(httpd_req_t* request, cJSON* json)
++{
++    if (!json)
++    {
++        esp_err_t error = httpd_resp_set_status(request, "503 Service Unavailable");
++        if (error == ESP_OK) error = kira_http_headers(request);
++        if (error == ESP_OK) error = httpd_resp_set_type(request, "application/json");
++        return error == ESP_OK ? httpd_resp_sendstr(request, "{\"error\":\"Memory unavailable\"}") : error;
++    }
++    esp_err_t error = kira_http_headers(request);
++    if (error == ESP_OK)
++        error = httpd_resp_set_type(request, "application/json");
++    char* text = error == ESP_OK ? cJSON_PrintUnformatted(json) : NULL;
++    cJSON_Delete(json);
++    if (error != ESP_OK)
++        return error;
++    if (!text)
++        return ESP_ERR_NO_MEM;
++    error = httpd_resp_send(request, text, HTTPD_RESP_USE_STRLEN);
++    kira_http_erase(text, strlen(text));
++    free(text);
++    return error;
++}
++
++esp_err_t kira_http_failure(httpd_req_t* request, const char* status, const char* message)
++{
++    esp_err_t error = httpd_resp_set_status(request, status);
++    if (error != ESP_OK)
++        return error;
++    cJSON* json = cJSON_CreateObject();
++    if (json && !cJSON_AddStringToObject(json, "error", message))
++    {
++        cJSON_Delete(json);
++        json = NULL;
++    }
++    return kira_http_json(request, json);
++}
++
++bool kira_http_header(httpd_req_t* request, const char* name, const char* expected)
++{
++    char value[128];
++    size_t length = httpd_req_get_hdr_value_len(request, name);
++    return length && length < sizeof(value)
++        && httpd_req_get_hdr_value_str(request, name, value, sizeof(value)) == ESP_OK && !strcmp(value, expected);
++}
++
++bool kira_http_origin(httpd_req_t* request, const char* address, unsigned port, bool write)
++{
++    char host[40], origin[56];
++    int host_length = snprintf(host, sizeof(host), "%s:%u", address, port);
++    int origin_length = port == 443 ? snprintf(origin, sizeof(origin), "https://%s", address)
++        : snprintf(origin, sizeof(origin), "https://%s:%u", address, port);
++    if (host_length <= 0 || (size_t)host_length >= sizeof(host) || origin_length <= 0
++        || (size_t)origin_length >= sizeof(origin))
++        return false;
++    if (!kira_http_header(request, "Host", host) && !(port == 443 && kira_http_header(request, "Host", address)))
++        return false;
++    return !write || (kira_http_header(request, "Origin", origin) && kira_http_header(request, "X-Kira-Request", "1"));
++}
+--- /dev/null
++++ b/firmware/components/kira_web/kira_http.h
+@@ -0,0 +1,14 @@
++// Author: Emmanuel COLUSSI
++// Copyright (c) 2026 Emmanuel COLUSSI
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "esp_https_server.h"
++#include "cJSON.h"
++#include <stdbool.h>
++
++esp_err_t kira_http_headers(httpd_req_t* request);
++esp_err_t kira_http_failure(httpd_req_t* request, const char* status, const char* message);
++esp_err_t kira_http_json(httpd_req_t* request, cJSON* json);
++bool kira_http_header(httpd_req_t* request, const char* name, const char* expected);
++bool kira_http_origin(httpd_req_t* request, const char* address, unsigned port, bool write);
++void kira_http_erase(void* data, size_t size);
+--- /dev/null
++++ b/firmware/components/kira_web/kira_identity_lock.c
+@@ -0,0 +1,27 @@
++// Author: Emmanuel COLUSSI
++// Copyright (c) 2026 Emmanuel COLUSSI
++// SPDX-License-Identifier: MIT
++#include "kira_web_identity.h"
++#include "freertos/FreeRTOS.h"
++#include "freertos/semphr.h"
++
++static SemaphoreHandle_t identity_lock;
++
++esp_err_t kira_web_identity_init(void)
++{
++    if (!identity_lock)
++        identity_lock = xSemaphoreCreateMutex();
++    return identity_lock ? ESP_OK : ESP_ERR_NO_MEM;
++}
++
++esp_err_t kira_web_identity_load(kira_web_identity_t* identity, const char* address)
++{
++    if (!identity_lock || !identity || !address)
++        return ESP_ERR_INVALID_STATE;
++    if (xSemaphoreTake(identity_lock, portMAX_DELAY) != pdTRUE)
++        return ESP_ERR_INVALID_STATE;
++    esp_err_t error = kira_web_identity_load_unlocked(identity, address);
++    if (xSemaphoreGive(identity_lock) != pdTRUE)
++        return ESP_ERR_INVALID_STATE;
++    return error;
++}
+--- /dev/null
++++ b/firmware/components/kira_web/kira_ota_http.c
+@@ -0,0 +1,235 @@
++// Author: Emmanuel COLUSSI
++// Copyright (c) 2026 Emmanuel COLUSSI
++// SPDX-License-Identifier: MIT
++#include "kira_http.h"
++#include "kira_web.h"
++#include "kira_web_identity.h"
++#include "kira_ota.h"
++#include "kira_assets.h"
++#include "kira_network.h"
++#include "kira_voice.h"
++#include "esp_app_desc.h"
++#include "esp_ota_ops.h"
++#include "esp_heap_caps.h"
++#include "esp_log.h"
++#include "esp_timer.h"
++#include "freertos/FreeRTOS.h"
++#include "freertos/task.h"
++#include <stdlib.h>
++#include <string.h>
++
++#define KIRA_OTA_PORT 8444
++static const char* OTA_TAG = "kira_ota_http";
++static httpd_handle_t update_server;
++static kira_web_identity_t* update_identity;
++static char update_address[16];
++static bool update_initialized, update_listening;
++static unsigned authentication_failures;
++static int64_t authentication_blocked_until;
++
++static bool administrator(httpd_req_t* request)
++{
++    int64_t now = esp_timer_get_time();
++    if (now < authentication_blocked_until)
++        return false;
++    char authorization[80] = {0};
++    size_t length = httpd_req_get_hdr_value_len(request, "Authorization");
++    bool accepted = length == 71 && httpd_req_get_hdr_value_str(request, "Authorization",
++        authorization, sizeof(authorization)) == ESP_OK
++        && !memcmp(authorization, "Bearer ", 7) && kira_ota_authenticate(authorization + 7);
++    kira_http_erase(authorization, sizeof(authorization));
++    if (accepted)
++        authentication_failures = 0;
++    else if (++authentication_failures >= 5)
++    {
++        authentication_failures = 0;
++        authentication_blocked_until = now + 60000000;
++    }
++    return accepted;
++}
++
++static bool request_digest(httpd_req_t* request, const char* name, uint8_t digest[32])
++{
++    char text[65];
++    return httpd_req_get_hdr_value_len(request, name) == 64
++        && httpd_req_get_hdr_value_str(request, name, text, sizeof(text)) == ESP_OK
++        && kira_ota_decode_digest(text, digest);
++}
++
++static esp_err_t update_status(httpd_req_t* request)
++{
++    if (!kira_http_origin(request, update_address, KIRA_OTA_PORT, false) || !administrator(request))
++        return kira_http_failure(request, "401 Unauthorized", "OTA administration credential required");
++    const esp_app_desc_t* application = esp_app_get_description();
++    const esp_partition_t* running = esp_ota_get_running_partition();
++    const esp_partition_t* next = esp_ota_get_next_update_partition(NULL);
++    kira_ota_state_t snapshot = kira_ota_snapshot();
++    char assets[65], build[65];
++    kira_ota_encode_digest(kira_assets_sha256(), assets);
++    kira_ota_encode_digest(application->app_elf_sha256, build);
++    cJSON* json = cJSON_CreateObject();
++    bool ok = json && cJSON_AddStringToObject(json, "version", application->version)
++        && cJSON_AddStringToObject(json, "build_id", build)
++        && cJSON_AddStringToObject(json, "running_slot", running ? running->label : "unknown")
++        && cJSON_AddStringToObject(json, "assets_sha256", assets)
++        && cJSON_AddNumberToObject(json, "slot_capacity", next ? next->size : 0)
++        && cJSON_AddBoolToObject(json, "boot_validated", snapshot.validated)
++        && cJSON_AddBoolToObject(json, "signed_updates_required", true)
++        && cJSON_AddBoolToObject(json, "rollback_available", esp_ota_check_rollback_is_possible())
++        && cJSON_AddBoolToObject(json, "updating", snapshot.active)
++        && cJSON_AddNumberToObject(json, "received_bytes", snapshot.received_bytes);
++    if (!ok)
++    {
++        cJSON_Delete(json);
++        json = NULL;
++    }
++    return kira_http_json(request, json);
++}
++
++static esp_err_t update_upload(httpd_req_t* request)
++{
++    if (!kira_http_origin(request, update_address, KIRA_OTA_PORT, true))
++        return kira_http_failure(request, "403 Forbidden", "Origin rejected");
++    if (!administrator(request))
++        return kira_http_failure(request, "401 Unauthorized", "OTA administration credential required");
++    uint8_t image_digest[32], asset_digest[32];
++    const esp_partition_t* next = esp_ota_get_next_update_partition(NULL);
++    if (!next || request->content_len <= 0 || (size_t)request->content_len > next->size
++        || !kira_http_header(request, "Content-Type", "application/octet-stream")
++        || !request_digest(request, "X-Kira-Firmware-SHA256", image_digest)
++        || !request_digest(request, "X-Kira-Assets-SHA256", asset_digest))
++        return kira_http_failure(request, "400 Bad Request", "Invalid firmware upload headers");
++    if (memcmp(asset_digest, kira_assets_sha256(), sizeof(asset_digest)))
++        return kira_http_failure(request, "409 Conflict", "Firmware resource pack is incompatible");
++    if (kira_web_snapshot().phase != KIRA_WEB_CLOSED || kira_ota_in_progress()
++        || kira_voice_set_configuration_active(true) != ESP_OK)
++        return kira_http_failure(request, "409 Conflict", "Satellite maintenance is unavailable");
++    uint8_t* buffer = heap_caps_malloc(4096, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
++    esp_err_t error = buffer ? kira_ota_begin((size_t)request->content_len, image_digest) : ESP_ERR_NO_MEM;
++    size_t remaining = (size_t)request->content_len;
++    int64_t deadline = esp_timer_get_time() + 300000000;
++    while (error == ESP_OK && remaining)
++    {
++        if (esp_timer_get_time() > deadline)
++        {
++            error = ESP_ERR_TIMEOUT;
++            break;
++        }
++        size_t capacity = remaining < 4096 ? remaining : 4096;
++        int received = httpd_req_recv(request, (char*)buffer, capacity);
++        if (received <= 0 || (size_t)received > capacity)
++            error = ESP_ERR_INVALID_RESPONSE;
++        else
++        {
++            error = kira_ota_write(buffer, (size_t)received);
++            remaining -= (size_t)received;
++        }
++    }
++    free(buffer);
++    if (error == ESP_OK)
++        error = kira_ota_finish();
++    if (error != ESP_OK)
++    {
++        kira_ota_abort();
++        esp_err_t release_error = kira_voice_set_configuration_active(false);
++        if (release_error != ESP_OK)
++            ESP_LOGE(OTA_TAG, "Maintenance release failed: %s", esp_err_to_name(release_error));
++        return kira_http_failure(request, "422 Unprocessable Entity", "Firmware verification failed");
++    }
++    error = httpd_resp_set_status(request, "202 Accepted");
++    if (error != ESP_OK)
++        return error;
++    cJSON* json = cJSON_CreateObject();
++    if (json && !cJSON_AddBoolToObject(json, "restarting", true))
++    {
++        cJSON_Delete(json);
++        json = NULL;
++    }
++    return kira_http_json(request, json);
++}
++
++static esp_err_t start_update_server(void)
++{
++    update_identity = heap_caps_calloc(1, sizeof(*update_identity), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
++    if (!update_identity)
++        return ESP_ERR_NO_MEM;
++    esp_err_t error = kira_web_identity_load(update_identity, update_address);
++    if (error != ESP_OK)
++        return error;
++    httpd_ssl_config_t options = HTTPD_SSL_CONFIG_DEFAULT();
++    options.port_secure = KIRA_OTA_PORT;
++    options.httpd.ctrl_port = 32769;
++    options.httpd.stack_size = 12288;
++    options.httpd.task_priority = 2;
++    options.httpd.max_open_sockets = 2;
++    options.httpd.max_uri_handlers = 2;
++    options.httpd.max_resp_headers = 12;
++    options.httpd.backlog_conn = 1;
++    options.httpd.recv_wait_timeout = 5;
++    options.httpd.send_wait_timeout = 5;
++    options.servercert = (const unsigned char*)update_identity->certificate;
++    options.servercert_len = strlen(update_identity->certificate) + 1;
++    options.prvtkey_pem = (const unsigned char*)update_identity->private_key;
++    options.prvtkey_len = strlen(update_identity->private_key) + 1;
++    error = httpd_ssl_start(&update_server, &options);
++    const httpd_uri_t routes[] = {
++        { .uri = "/api/firmware", .method = HTTP_GET, .handler = update_status },
++        { .uri = "/api/firmware", .method = HTTP_POST, .handler = update_upload },
++    };
++    for (unsigned index = 0; error == ESP_OK && index < sizeof(routes) / sizeof(routes[0]); ++index)
++        error = httpd_register_uri_handler(update_server, &routes[index]);
++    return error;
++}
++
++static void update_worker(void* argument)
++{
++    (void)argument;
++    for (;;)
++    {
++        kira_network_state_t network = kira_network_snapshot();
++        bool ready = network.connected && network.clock_ready && network.address[0];
++        bool changed = strcmp(network.address, update_address) != 0;
++        if (update_server && (!ready || changed || !update_listening))
++        {
++            kira_ota_mark_service_ready(false);
++            esp_err_t error = httpd_ssl_stop(update_server);
++            if (error != ESP_OK)
++            {
++                ESP_LOGE(OTA_TAG, "OTA listener stop failed: %s", esp_err_to_name(error));
++                vTaskDelay(pdMS_TO_TICKS(1000));
++                continue;
++            }
++            update_server = NULL;
++        }
++        if (!update_server && update_identity)
++        {
++            kira_http_erase(update_identity, sizeof(*update_identity));
++            free(update_identity);
++            update_identity = NULL;
++        }
++        if (ready && !update_server)
++        {
++            memcpy(update_address, network.address, sizeof(update_address));
++            esp_err_t error = start_update_server();
++            update_listening = error == ESP_OK;
++            if (error == ESP_OK)
++            {
++                kira_ota_mark_service_ready(true);
++                ESP_LOGI(OTA_TAG, "Authenticated OTA listener is ready");
++            }
++            else
++                ESP_LOGE(OTA_TAG, "OTA listener initialization failed: %s", esp_err_to_name(error));
++        }
++        vTaskDelay(pdMS_TO_TICKS(1000));
++    }
++}
++
++esp_err_t kira_web_ota_init(void)
++{
++    if (update_initialized || !kira_ota_snapshot().configured)
++        return ESP_ERR_INVALID_STATE;
++    if (xTaskCreate(update_worker, "kira_ota_http", 4096, NULL, 2, NULL) != pdPASS)
++        return ESP_ERR_NO_MEM;
++    update_initialized = true;
++    return ESP_OK;
++}
+--- a/firmware/components/kira_web/kira_web.c
++++ b/firmware/components/kira_web/kira_web.c
+@@ -2,0 +3,2 @@
++#include "kira_http.h"
++#include "kira_ota.h"
+@@ -34,8 +36 @@
+-static esp_err_t headers(httpd_req_t* request)
+-{
+-    RESPONSE(httpd_resp_set_hdr(request, "Cache-Control", "no-store"));
+-    RESPONSE(httpd_resp_set_hdr(request, "X-Content-Type-Options", "nosniff"));
+-    RESPONSE(httpd_resp_set_hdr(request, "Referrer-Policy", "no-referrer"));
+-    return httpd_resp_set_hdr(request, "Content-Security-Policy",
+-        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+-}
++static esp_err_t headers(httpd_req_t* request) { return kira_http_headers(request); }
+@@ -43,27 +38,2 @@
+-{
+-    RESPONSE(headers(request));
+-    RESPONSE(httpd_resp_set_status(request, status));
+-    RESPONSE(httpd_resp_set_type(request, "application/json"));
+-    cJSON* json = cJSON_CreateObject();
+-    if (!json || !cJSON_AddStringToObject(json, "error", error)) { cJSON_Delete(json); return ESP_ERR_NO_MEM; }
+-    char* response = cJSON_PrintUnformatted(json);
+-    cJSON_Delete(json);
+-    if (!response) return ESP_ERR_NO_MEM;
+-    esp_err_t result = httpd_resp_send(request, response, HTTPD_RESP_USE_STRLEN);
+-    free(response);
+-    return result;
+-}
+-static esp_err_t send_json(httpd_req_t* request, cJSON* json)
+-{
+-    if (!json) return failure(request, "503 Service Unavailable", "Memory unavailable");
+-    esp_err_t header_error = headers(request);
+-    if (header_error == ESP_OK) header_error = httpd_resp_set_type(request, "application/json");
+-    if (header_error != ESP_OK) { cJSON_Delete(json); return header_error; }
+-    char* response = cJSON_PrintUnformatted(json);
+-    cJSON_Delete(json);
+-    if (!response) return failure(request, "503 Service Unavailable", "Memory unavailable");
+-    esp_err_t error = httpd_resp_send(request, response, HTTPD_RESP_USE_STRLEN);
+-    erase(response, strlen(response));
+-    free(response);
+-    return error;
+-}
++{ return kira_http_failure(request, status, error); }
++static esp_err_t send_json(httpd_req_t* request, cJSON* json) { return kira_http_json(request, json); }
+@@ -71,6 +41 @@
+-{
+-    char value[96];
+-    size_t length = httpd_req_get_hdr_value_len(request, name);
+-    return length && length < sizeof(value)
+-        && httpd_req_get_hdr_value_str(request, name, value, sizeof(value)) == ESP_OK && !strcmp(value, expected);
+-}
++{ return kira_http_header(request, name, expected); }
+@@ -78,7 +43 @@
+-{
+-    char host[32], origin[40];
+-    snprintf(host, sizeof(host), "%s:443", address);
+-    snprintf(origin, sizeof(origin), "https://%s", address);
+-    if (!header_equal(request, "Host", address) && !header_equal(request, "Host", host)) return false;
+-    return !write || (header_equal(request, "Origin", origin) && header_equal(request, "X-Kira-Request", "1"));
+-}
++{ return kira_http_origin(request, address, 443, write); }
+@@ -396,0 +356,2 @@
++    esp_err_t identity_error = kira_web_identity_init();
++    if (identity_error != ESP_OK) return identity_error;
+@@ -405,0 +367 @@
++    if (kira_ota_in_progress()) return ESP_ERR_INVALID_STATE;
+--- a/firmware/components/kira_web/kira_web_identity.c
++++ b/firmware/components/kira_web/kira_web_identity.c
+@@ -53 +53 @@
+-esp_err_t kira_web_identity_load(kira_web_identity_t* identity, const char* address)
++esp_err_t kira_web_identity_load_unlocked(kira_web_identity_t* identity, const char* address)
+--- a/firmware/components/kira_web/kira_web_identity.h
++++ b/firmware/components/kira_web/kira_web_identity.h
+@@ -6,0 +7,5 @@
++
++esp_err_t kira_web_identity_init(void);
++
++// Only the serialized identity adapter calls the implementation.
++esp_err_t kira_web_identity_load_unlocked(kira_web_identity_t* identity, const char* address);
+--- a/firmware/main/CMakeLists.txt
++++ b/firmware/main/CMakeLists.txt
+@@ -3 +3 @@
+-    PRIV_REQUIRES kira_charge kira_audio kira_battery kira_display kira_config kira_network kira_voice kira_web kira_face kira_wake kira_connection kira_i18n esp_psram heap)
++    PRIV_REQUIRES kira_ota kira_assets kira_charge kira_audio kira_battery kira_display kira_config kira_network kira_voice kira_web kira_face kira_wake kira_connection kira_i18n esp_psram heap)
+--- a/firmware/main/main.c
++++ b/firmware/main/main.c
+@@ -5,0 +6,2 @@
++#include "kira_assets.h"
++#include "kira_ota.h"
+@@ -20,0 +23 @@
++    bool startup_ready = kira_ota_init() == ESP_OK;
+@@ -27,0 +31,2 @@
++    {
++        startup_ready = false;
+@@ -28,0 +34 @@
++    }
+@@ -30,0 +37,6 @@
++    error = kira_assets_init();
++    if (error != ESP_OK)
++    {
++        ESP_LOGE("kira", "Resource partition verification failed: %s", esp_err_to_name(error));
++        return;
++    }
+@@ -49,0 +62 @@
++    startup_ready = startup_ready && error == ESP_OK;
+@@ -55,0 +69 @@
++    startup_ready = startup_ready && error == ESP_OK;
+@@ -61,0 +76 @@
++    startup_ready = startup_ready && error == ESP_OK;
+@@ -63,0 +79,4 @@
++    error = kira_web_ota_init();
++    startup_ready = startup_ready && error == ESP_OK;
++    if (error != ESP_OK)
++        ESP_LOGW("kira", "OTA listener initialization failed: %s", esp_err_to_name(error));
+@@ -69,0 +89 @@
++    kira_ota_mark_local_ready(startup_ready);
+--- a/firmware/partitions.csv
++++ b/firmware/partitions.csv
+@@ -1,0 +2,2 @@
++# Copyright (c) 2026 Emmanuel COLUSSI
++# SPDX-License-Identifier: MIT
+@@ -5,4 +7,4 @@
+-factory,app,factory,0x10000,8M,
+-model,data,spiffs,0x810000,1M,
+-human_face_det,data,0x40,0x910000,256K,
+-human_face_feat,data,0x40,0x950000,2M,
++ota_0,app,ota_0,0x10000,0x540000,
++ota_1,app,ota_1,0x550000,0x540000,
++model,data,spiffs,0xa90000,512K,
++human_face_det,data,0x40,0xb10000,256K,
+@@ -9,0 +12,4 @@
++otadata,data,ota,0xb60000,0x2000,
++ota_auth,data,nvs,0xb62000,0x6000,
++human_face_feat,data,0x40,0xb70000,1536K,
++kira_assets,data,0x41,0xcf0000,0x310000,
+--- a/firmware/sdkconfig.defaults
++++ b/firmware/sdkconfig.defaults
+@@ -58,0 +59,8 @@
++
++CONFIG_COMPILER_OPTIMIZATION_SIZE=y
++CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
++CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y
++CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y
++CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y
++CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=y
++CONFIG_SECURE_BOOT_SIGNING_KEY="../.ota-private/ota-signing-key.pem"
+--- a/firmware/tests/audio_test.c
++++ b/firmware/tests/audio_test.c
+@@ -3,0 +4 @@
++#include "../components/kira_maintenance/kira_maintenance.c"
+@@ -17 +18 @@
+-const kira_message_t kira_messages[KIRA_MESSAGE_COUNT]
++kira_message_t kira_messages[KIRA_MESSAGE_COUNT]
+--- a/firmware/tests/check.sh
++++ b/firmware/tests/check.sh
+@@ -5,2 +5,12 @@
+-test_dir=$(mktemp -d "${TMPDIR:-/tmp}/kira-firmware-test.XXXXXX")
+-trap 'rm -rf "$test_dir"' EXIT HUP INT TERM
++export CPATH="$repo_dir/firmware/components/kira_maintenance/include:$repo_dir/firmware/components/kira_ota/include${CPATH:+:$CPATH}"
++if [ -n "${KIRA_COVERAGE_DIR:-}" ]; then
++  test_dir=$KIRA_COVERAGE_DIR
++  mkdir -p "$test_dir"
++  export LLVM_PROFILE_FILE="$test_dir/profile-%p.profraw"
++  cc() { command cc -fprofile-instr-generate -fcoverage-mapping "$@"; }
++  cxx() { command c++ -fprofile-instr-generate -fcoverage-mapping "$@"; }
++else
++  test_dir=$(mktemp -d "${TMPDIR:-/tmp}/kira-firmware-test.XXXXXX")
++  trap 'rm -rf "$test_dir"' EXIT HUP INT TERM
++  cxx() { command c++ "$@"; }
++fi
+@@ -231 +241 @@
+-c++ -std=c++20 -Wall -Wextra -Werror -Wno-missing-field-initializers -fsanitize=address,undefined \
++cxx -std=c++20 -Wall -Wextra -Werror -Wno-missing-field-initializers -fsanitize=address,undefined \
+@@ -246,0 +257,2 @@
++
++sh "$repo_dir/firmware/tests/ota-check.sh" "$test_dir" "$json_dir"
+--- a/firmware/tests/config_store_test.c
++++ b/firmware/tests/config_store_test.c
+@@ -3,0 +4 @@
++#include "../components/kira_maintenance/kira_maintenance.c"
+@@ -47 +48 @@
+-void esp_restart(void) { ++starts; longjmp(worker_exit, 1); }
++void esp_restart(void) { ++starts; current_owner = KIRA_MAINTENANCE_NONE; longjmp(worker_exit, 1); }
+--- /dev/null
++++ b/firmware/tests/identity_lock_test.c
+@@ -0,0 +1,14 @@
++// Author: Emmanuel COLUSSI
++// Copyright (c) 2026 Emmanuel COLUSSI
++// SPDX-License-Identifier: MIT
++#include "audio_platform_stubs.h"
++#include <assert.h>
++#include <stdio.h>
++#include "../components/kira_web/kira_identity_lock.c"
++static bool allocation_fail,take_fail,give_fail;
++static unsigned loaded;
++SemaphoreHandle_t xSemaphoreCreateMutex(void){return allocation_fail?NULL:(void*)1;}
++BaseType_t xSemaphoreTake(SemaphoreHandle_t s,uint32_t t){assert(s==(void*)1&&t==portMAX_DELAY);return !take_fail;}
++BaseType_t xSemaphoreGive(SemaphoreHandle_t s){assert(s==(void*)1);return !give_fail;}
++esp_err_t kira_web_identity_load_unlocked(kira_web_identity_t* i,const char* a){assert(i&&a);++loaded;return ESP_FAIL;}
++int main(void){kira_web_identity_t i;assert(kira_web_identity_load(&i,"192.0.2.1")==ESP_ERR_INVALID_STATE);allocation_fail=true;assert(kira_web_identity_init()==ESP_ERR_NO_MEM);allocation_fail=false;assert(kira_web_identity_init()==ESP_OK&&kira_web_identity_init()==ESP_OK);assert(kira_web_identity_load(NULL,"a")==ESP_ERR_INVALID_STATE&&kira_web_identity_load(&i,NULL)==ESP_ERR_INVALID_STATE);take_fail=true;assert(kira_web_identity_load(&i,"a")==ESP_ERR_INVALID_STATE&&!loaded);take_fail=false;assert(kira_web_identity_load(&i,"a")==ESP_FAIL&&loaded==1);give_fail=true;assert(kira_web_identity_load(&i,"a")==ESP_ERR_INVALID_STATE&&loaded==2);puts("TLS identity serialization and resource errors passed.");return 0;}
+--- /dev/null
++++ b/firmware/tests/ota-check.sh
+@@ -0,0 +1,46 @@
++#!/bin/sh
++# Author: Emmanuel COLUSSI
++# Copyright (c) 2026 Emmanuel COLUSSI
++# SPDX-License-Identifier: MIT
++set -eu
++repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
++test_dir=$1
++mkdir -p "$test_dir/mbedtls"
++for header in esp_app_desc.h esp_image_format.h esp_ota_ops.h esp_partition.h mbedtls/constant_time.h mbedtls/platform_util.h mbedtls/sha256.h; do
++  printf '// Author: Emmanuel COLUSSI\n' > "$test_dir/$header"
++done
++coverage_flags=
++if [ -n "${KIRA_COVERAGE_DIR:-}" ]; then
++  coverage_flags='-fprofile-instr-generate -fcoverage-mapping'
++fi
++cc $coverage_flags -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
++  -include "$repo_dir/firmware/tests/ota_platform_stubs.h" \
++  -I "$test_dir" -I "$repo_dir/firmware/tests" \
++  -I "$repo_dir/firmware/components/kira_ota/include" \
++  -I "$repo_dir/firmware/components/kira_maintenance/include" \
++  "$repo_dir/firmware/tests/ota_core_test.c" \
++  "$repo_dir/firmware/components/kira_ota/kira_ota_model.c" -o "$test_dir/ota_core_test"
++"$test_dir/ota_core_test"
++cc $coverage_flags -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
++  -I "$repo_dir/firmware/components/kira_assets/include" \
++  "$repo_dir/firmware/components/kira_assets/kira_resource_model.c" \
++  "$repo_dir/firmware/tests/resource_model_test.c" -o "$test_dir/resource_model_test"
++"$test_dir/resource_model_test"
++
++for suite in ota_http resource_storage identity_lock; do
++  cc $coverage_flags -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined \
++    -include "$repo_dir/firmware/tests/ota_platform_stubs.h" \
++    -I "$test_dir" -I "$repo_dir/firmware/tests" -I "$2" \
++    -I "$repo_dir/firmware/components/kira_assets/include" \
++    -I "$repo_dir/firmware/components/kira_animation/include" \
++    -I "$repo_dir/firmware/components/kira_web" -I "$repo_dir/firmware/components/kira_web/include" \
++    -I "$repo_dir/firmware/components/kira_network/include" \
++    -I "$repo_dir/firmware/components/kira_config/include" \
++    -I "$repo_dir/firmware/components/kira_i18n/include" \
++    -I "$repo_dir/firmware/components/kira_voice/include" \
++    -I "$repo_dir/firmware/components/kira_ota/include" \
++    "$repo_dir/firmware/components/kira_ota/kira_ota_model.c" \
++    "$repo_dir/firmware/components/kira_assets/kira_resource_model.c" \
++    "$test_dir/cJSON.o" "$repo_dir/firmware/tests/${suite}_test.c" -o "$test_dir/${suite}_test"
++  "$test_dir/${suite}_test"
++done
+--- /dev/null
++++ b/firmware/tests/ota_core_test.c
+@@ -0,0 +1,128 @@
++// Author: Emmanuel COLUSSI
++// Copyright (c) 2026 Emmanuel COLUSSI
++// SPDX-License-Identifier: MIT
++#include "ota_platform_stubs.h"
++#include <assert.h>
++#include <setjmp.h>
++#include <stdio.h>
++#include "../components/kira_maintenance/kira_maintenance.c"
++#include "../components/kira_ota/kira_ota.c"
++static esp_partition_t partitions[2] = {{8192,"ota_0"},{8192,"ota_1"}};
++static esp_app_desc_t running = {.version="0.3.0",.project_name="kira_tab5"}, candidate;
++static unsigned stage, fail_at, writes, selections, aborts, confirmations, rollbacks, restarts;
++static bool no_mutex, no_task, taken, no_destination, same_destination;
++static int initial_state = ESP_OTA_IMG_VALID;
++static int64_t now;
++static jmp_buf loop_exit;
++static void (*created_worker)(void*);
++static unsigned worker_delays;
++void test_log(const char* tag,const char* format,...) { (void)tag;(void)format; }
++const char* esp_err_to_name(esp_err_t e) { (void)e; return "synthetic error"; }
++static int result(void) { return ++stage == fail_at ? ESP_FAIL : ESP_OK; }
++SemaphoreHandle_t xSemaphoreCreateMutex(void) { return no_mutex ? NULL : (void*)1; }
++BaseType_t xSemaphoreTake(SemaphoreHandle_t s,uint32_t t) { (void)s;(void)t; if(taken) return 0; taken=true;return pdTRUE; }
++BaseType_t xSemaphoreGive(SemaphoreHandle_t s) { (void)s;taken=false;return pdTRUE; }
++BaseType_t xTaskCreate(void (*f)(void*),const char* n,unsigned s,void* a,unsigned p,void* h)
++{ (void)n;(void)s;(void)a;(void)p;(void)h;created_worker=f;return no_task?0:pdPASS; }
++void vTaskDelay(uint32_t t) { assert(t==250);if(++worker_delays==2) longjmp(loop_exit,1); }
++int64_t esp_timer_get_time(void) { return now; }
++void esp_restart(void) { ++restarts; }
++const esp_app_desc_t* esp_app_get_description(void) { return &running; }
++const esp_partition_t* esp_ota_get_running_partition(void) { return partitions; }
++const esp_partition_t* esp_ota_get_next_update_partition(const esp_partition_t* p) { (void)p;return no_destination?NULL:partitions+(same_destination?0:1); }
++esp_err_t esp_ota_get_state_partition(const esp_partition_t* p,esp_ota_img_states_t* s) { (void)p;*s=initial_state;return ESP_OK; }
++esp_err_t esp_ota_begin(const esp_partition_t* p,size_t n,esp_ota_handle_t* h) { assert(p==partitions+1 && n>=IMAGE_PREFIX_SIZE);*h=7;return result(); }
++esp_err_t esp_ota_write(esp_ota_handle_t h,const void* d,size_t n) { assert(h==7&&d&&n);++writes;return result(); }
++esp_err_t esp_ota_end(esp_ota_handle_t h) { assert(h==7);return result(); }
++esp_err_t esp_ota_abort(esp_ota_handle_t h) { assert(h==7);++aborts;return ESP_OK; }
++esp_err_t esp_ota_set_boot_partition(const esp_partition_t* p) { assert(p==partitions+1);int e=result();if(!e)++selections;return e; }
++esp_err_t esp_ota_get_partition_description(const esp_partition_t* p,esp_app_desc_t* d) { assert(p==partitions+1);*d=candidate;return result(); }
++esp_err_t esp_ota_mark_app_valid_cancel_rollback(void) { ++confirmations;return result(); }
++esp_err_t esp_ota_mark_app_invalid_rollback_and_reboot(void) { ++rollbacks;return result(); }
++esp_err_t nvs_flash_init_partition(const char* n) { assert(!strcmp(n,"ota_auth"));return result(); }
++esp_err_t nvs_open_from_partition(const char* p,const char* n,int m,nvs_handle_t* h) { assert(!strcmp(p,"ota_auth")&&!strcmp(n,"access")&&m==NVS_READONLY);*h=1;return result(); }
++esp_err_t nvs_get_blob(nvs_handle_t h,const char* k,void* d,size_t* n) { assert(h==1&&!strcmp(k,"token_sha256")&&*n==32);memset(d,0,32);return result(); }
++void nvs_close(nvs_handle_t h) { assert(h==1); }
++void mbedtls_sha256_init(mbedtls_sha256_context* c) { c->value=0; }
++int mbedtls_sha256_starts(mbedtls_sha256_context* c,int mode) { assert(!mode);c->value=0;return result(); }
++int mbedtls_sha256_update(mbedtls_sha256_context* c,const unsigned char* d,size_t n) { for(size_t i=0;i<n;++i)c->value+=d[i];return result(); }
++int mbedtls_sha256_finish(mbedtls_sha256_context* c,unsigned char* d) { memset(d,(int)(c->value%256),32);return result(); }
++int mbedtls_sha256(const unsigned char* d,size_t n,unsigned char* out,int mode) { (void)d;(void)n;assert(!mode);memset(out,0,32);return result(); }
++void mbedtls_sha256_free(mbedtls_sha256_context* c) { c->value=0; }
++int mbedtls_ct_memcmp(const void* a,const void* b,size_t n) { return memcmp(a,b,n); }
++void mbedtls_platform_zeroize(void* p,size_t n) { memset(p,0,n); }
++static void reset(void)
++{
++ writer=NULL;state=(kira_ota_state_t){0};current_owner=KIRA_MAINTENANCE_NONE;
++ handle_open=header_validated=local_ready=service_ready=needs_validation=false;
++ prefix_bytes=0;started_us=restart_us=now=0;
++ no_mutex=no_task=taken=no_destination=same_destination=false;
++ stage=fail_at=writes=selections=aborts=confirmations=rollbacks=restarts=worker_delays=0;
++ initial_state=ESP_OTA_IMG_VALID;candidate=(esp_app_desc_t){.magic_word=ESP_APP_DESC_MAGIC_WORD,.version="0.3.1",.project_name="kira_tab5"};
++}
++static void image(uint8_t* data,size_t length,uint8_t digest[32])
++{
++ memset(data,0,length);data[0]=ESP_IMAGE_HEADER_MAGIC;
++ memcpy(data+sizeof(esp_image_header_t)+sizeof(esp_image_segment_header_t),&candidate,sizeof(candidate));
++ unsigned sum=0;for(size_t i=0;i<length;++i)sum+=data[i];memset(digest,(int)(sum%256),32);
++}
++static void initialized(void) { reset();assert(kira_ota_init()==ESP_OK);stage=0; }
++int main(void)
++{
++ uint8_t bytes[IMAGE_PREFIX_SIZE+16],digest[32],decoded[32];char hex[65];
++ assert(!kira_ota_decode_digest(NULL,decoded));assert(!kira_ota_decode_digest("",decoded));
++ memset(decoded,0xab,32);kira_ota_encode_digest(decoded,hex);assert(kira_ota_decode_digest(hex,decoded));
++ hex[0]='G';assert(!kira_ota_decode_digest(hex,decoded));hex[0]='0';hex[1]='z';assert(!kira_ota_decode_digest(hex,decoded));
++ assert(kira_ota_decode_digest("ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789",decoded));
++ const char* invalid[]={NULL,"","1","1.2","1.2.3.4","1.x.3","1.2.65536","99999999999999999999999999.0.0","1.2.3x"};
++ for(unsigned i=0;i<sizeof(invalid)/sizeof(invalid[0]);++i){assert(!kira_ota_version_newer(invalid[i],"0.3.0"));assert(!kira_ota_version_newer("1.2.3",invalid[i]));}
++ assert(kira_ota_version_newer("1.0.0","0.3.0"));assert(kira_ota_version_newer("0.4.0","0.3.0"));assert(!kira_ota_version_newer("0.2.9","0.3.0"));assert(!kira_ota_version_newer("0.3.0","0.3.0"));
++ reset();assert(!kira_ota_authenticate(hex));assert(kira_ota_begin(sizeof(bytes),digest)==ESP_ERR_INVALID_STATE);
++ no_mutex=true;assert(kira_ota_init()==ESP_ERR_NO_MEM);
++ reset();no_task=true;assert(kira_ota_init()==ESP_ERR_NO_MEM);
++ for(unsigned failure=1;failure<=3;++failure){reset();fail_at=failure;assert(kira_ota_init()!=ESP_OK);assert(!state.configured);}
++ initialized();assert(kira_ota_init()==ESP_ERR_INVALID_STATE);
++ assert(!kira_ota_authenticate("bad"));memset(hex,'a',64);hex[64]=0;assert(kira_ota_authenticate(hex));
++ stage=0;fail_at=1;assert(!kira_ota_authenticate(hex));fail_at=0;
++ image(bytes,sizeof(bytes),digest);
++ no_destination=true;assert(kira_ota_begin(sizeof(bytes),digest)==ESP_ERR_INVALID_SIZE);no_destination=false;
++ same_destination=true;assert(kira_ota_begin(sizeof(bytes),digest)==ESP_ERR_INVALID_SIZE);same_destination=false;
++ assert(kira_ota_begin(1,digest)==ESP_ERR_INVALID_SIZE);assert(kira_ota_begin(9000,digest)==ESP_ERR_INVALID_SIZE);assert(kira_ota_begin(sizeof(bytes),NULL)==ESP_ERR_INVALID_SIZE);
++ assert(kira_maintenance_claim(KIRA_MAINTENANCE_CONFIG));assert(kira_ota_begin(sizeof(bytes),digest)==ESP_ERR_INVALID_STATE);kira_maintenance_release(KIRA_MAINTENANCE_CONFIG);
++ taken=true;assert(kira_ota_begin(sizeof(bytes),digest)==ESP_ERR_INVALID_STATE);taken=false;
++ for(unsigned failure=1;failure<=9;++failure)
++ {
++  initialized();image(bytes,sizeof(bytes),digest);fail_at=failure;
++  int e=kira_ota_begin(sizeof(bytes),digest);
++  if(!e)e=kira_ota_write(bytes,sizeof(bytes));
++  if(!e)e=kira_ota_finish();
++  assert(e!=ESP_OK);assert(!selections&&!state.active&&!taken&&current_owner==KIRA_MAINTENANCE_NONE);
++ }
++ for(unsigned invalid_header=0;invalid_header<4;++invalid_header)
++ {
++  initialized();image(bytes,sizeof(bytes),digest);
++  if(invalid_header==0)bytes[0]=0;
++  if(invalid_header==1)bytes[32]=0;
++  if(invalid_header==2)bytes[36]='x';
++  if(invalid_header==3)memset(bytes+68,'x',32);
++  assert(kira_ota_begin(sizeof(bytes),digest)==ESP_OK);assert(kira_ota_write(bytes,sizeof(bytes))!=ESP_OK);assert(!selections&&!state.active);
++ }
++ initialized();image(bytes,sizeof(bytes),digest);assert(kira_ota_begin(sizeof(bytes),digest)==ESP_OK);assert(kira_ota_write(bytes,2)==ESP_OK);assert(kira_ota_finish()!=ESP_OK&&!state.active);
++ initialized();image(bytes,sizeof(bytes),digest);assert(kira_ota_begin(sizeof(bytes),digest)==ESP_OK);assert(kira_ota_write(bytes,sizeof(bytes)+1)!=ESP_OK);
++ initialized();image(bytes,sizeof(bytes),digest);assert(kira_ota_begin(sizeof(bytes),digest)==ESP_OK);assert(kira_ota_write(NULL,1)!=ESP_OK);
++ initialized();image(bytes,sizeof(bytes),digest);digest[0]^=1;assert(kira_ota_begin(sizeof(bytes),digest)==ESP_OK);assert(kira_ota_write(bytes,sizeof(bytes))==ESP_OK);assert(kira_ota_finish()!=ESP_OK&&!selections);
++ initialized();image(bytes,sizeof(bytes),digest);assert(kira_ota_begin(sizeof(bytes),digest)==ESP_OK);assert(kira_ota_begin(sizeof(bytes),digest)==ESP_ERR_INVALID_STATE);assert(kira_ota_in_progress());
++ assert(kira_ota_write(bytes,1)==ESP_OK);assert(kira_ota_write(bytes+1,sizeof(bytes)-1)==ESP_OK);assert(kira_ota_finish()==ESP_OK&&selections==1&&state.pending_reboot);
++ kira_ota_abort();assert(state.pending_reboot);assert(kira_ota_finish()==ESP_ERR_INVALID_STATE);assert(kira_ota_write(bytes,1)==ESP_ERR_INVALID_STATE);
++ service_tick();assert(!restarts);now=2000000;service_tick();assert(restarts==1);
++ initialized();assert(!kira_ota_in_progress());assert(kira_ota_finish()==ESP_ERR_INVALID_STATE);kira_ota_abort();
++ reset();initial_state=ESP_OTA_IMG_PENDING_VERIFY;assert(kira_ota_init()==ESP_OK);assert(kira_ota_begin(sizeof(bytes),digest)==ESP_ERR_INVALID_STATE);
++ kira_ota_mark_local_ready(true);kira_ota_mark_service_ready(true);now=9999999;service_tick();assert(!confirmations);now=10000000;service_tick();assert(confirmations==1&&state.validated&&!needs_validation);
++ reset();initial_state=ESP_OTA_IMG_PENDING_VERIFY;assert(kira_ota_init()==ESP_OK);now=60000000;service_tick();assert(rollbacks==1&&restarts==1);
++ reset();initial_state=ESP_OTA_IMG_PENDING_VERIFY;assert(kira_ota_init()==ESP_OK);kira_ota_mark_local_ready(true);kira_ota_mark_service_ready(true);now=10000000;fail_at=stage+1;service_tick();assert(rollbacks==1&&restarts==1);
++ initialized();if(!setjmp(loop_exit))created_worker(NULL);assert(worker_delays==2);
++ assert(!kira_maintenance_claim(KIRA_MAINTENANCE_NONE));assert(!kira_maintenance_claim((kira_maintenance_owner_t)9));
++ kira_maintenance_release(KIRA_MAINTENANCE_NONE);assert(kira_maintenance_owner()==KIRA_MAINTENANCE_NONE);
++ assert(kira_maintenance_claim(KIRA_MAINTENANCE_POWER));assert(!kira_maintenance_claim(KIRA_MAINTENANCE_POWER));kira_maintenance_release(KIRA_MAINTENANCE_CONFIG);assert(kira_maintenance_owner()==KIRA_MAINTENANCE_POWER);kira_maintenance_release(KIRA_MAINTENANCE_POWER);
++ puts("OTA transactions, authentication, interrupted uploads, validation, rollback and maintenance exclusion passed.");return 0;
++}
+--- /dev/null
++++ b/firmware/tests/ota_http_test.c
+@@ -0,0 +1,107 @@
++// Author: Emmanuel COLUSSI
++// Copyright (c) 2026 Emmanuel COLUSSI
++// SPDX-License-Identifier: MIT
++#include "web_platform_stubs.h"
++#include "ota_platform_stubs.h"
++#include <assert.h>
++#include <setjmp.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include "../components/kira_web/kira_http.c"
++#include "../components/kira_web/kira_ota_http.c"
++static esp_app_desc_t app={.version="0.3.0",.project_name="kira_tab5"};
++static esp_partition_t slots[2]={{8192,"ota_0"},{8192,"ota_1"}};
++static kira_ota_state_t status={.configured=true,.validated=true};
++static kira_network_state_t network;
++static unsigned begins,finishes,aborts,received,release_calls,fail_stage,stage,cycles;
++static bool busy,voice_busy,allocation_fail,no_next,listener_ready,server_fail,stop_fail,task_fail,expire;
++static int64_t now=1000000;
++static jmp_buf worker_done;
++static void (*worker_entry)(void*);
++static int step(void){return ++stage==fail_stage?ESP_FAIL:ESP_OK;}
++void test_log(const char* t,const char* f,...){(void)t;(void)f;}
++const char* esp_err_to_name(esp_err_t e){(void)e;return "synthetic error";}
++int64_t esp_timer_get_time(void){if(expire)now+=300000001;return now;}
++void* heap_caps_malloc(size_t n,unsigned c){(void)c;return allocation_fail?NULL:malloc(n);}
++void* heap_caps_calloc(size_t n,size_t s,unsigned c){(void)c;return allocation_fail?NULL:calloc(n,s);}
++BaseType_t xTaskCreate(void(*f)(void*),const char* n,unsigned s,void* a,unsigned p,void* t)
++{(void)n;(void)s;(void)a;(void)p;(void)t;worker_entry=f;return task_fail?0:pdPASS;}
++void vTaskDelay(uint32_t t){assert(t==1000);if(++cycles>=4)longjmp(worker_done,1);if(cycles==1)network.connected=false;else network.connected=true;}
++kira_network_state_t kira_network_snapshot(void){return network;}
++kira_web_state_t kira_web_snapshot(void){return (kira_web_state_t){.phase=busy?KIRA_WEB_PAIRING:KIRA_WEB_CLOSED};}
++esp_err_t kira_voice_set_configuration_active(bool on){if(on)return voice_busy?ESP_FAIL:ESP_OK;++release_calls;return ESP_OK;}
++esp_err_t kira_web_identity_load(kira_web_identity_t* i,const char* a){assert(a[0]);strcpy(i->certificate,"synthetic certificate");strcpy(i->private_key,"synthetic identity");return step();}
++const esp_app_desc_t* esp_app_get_description(void){return &app;}
++const esp_partition_t* esp_ota_get_running_partition(void){return slots;}
++const esp_partition_t* esp_ota_get_next_update_partition(const esp_partition_t* p){(void)p;return no_next?NULL:slots+1;}
++bool esp_ota_check_rollback_is_possible(void){return true;}
++const uint8_t* kira_assets_sha256(void){static uint8_t digest[32];return digest;}
++kira_ota_state_t kira_ota_snapshot(void){return status;}
++bool kira_ota_in_progress(void){return status.active;}
++bool kira_ota_authenticate(const char* t){return !strcmp(t,"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");}
++void kira_ota_mark_service_ready(bool ready){listener_ready=ready;}
++esp_err_t kira_ota_begin(size_t n,const uint8_t d[32]){assert(n&&d);++begins;return step();}
++esp_err_t kira_ota_write(const uint8_t* d,size_t n){assert(d&&n);received+=(unsigned)n;return step();}
++esp_err_t kira_ota_finish(void){++finishes;return step();}
++void kira_ota_abort(void){++aborts;}
++static const char* request_header(httpd_req_t* r,const char* n)
++{
++ if(!strcmp(n,"Host"))return r->host;
++ if(!strcmp(n,"Origin"))return r->origin;
++ if(!strcmp(n,"X-Kira-Request"))return r->marker;
++ if(!strcmp(n,"Authorization"))return r->authorization;
++ if(!strcmp(n,"Content-Type"))return r->content_type;
++ if(!strcmp(n,"X-Kira-Firmware-SHA256"))return r->image_digest;
++ if(!strcmp(n,"X-Kira-Assets-SHA256"))return r->asset_digest;
++ return NULL;
++}
++size_t httpd_req_get_hdr_value_len(httpd_req_t* r,const char* n){const char* h=request_header(r,n);return h?strlen(h):0;}
++esp_err_t httpd_req_get_hdr_value_str(httpd_req_t* r,const char* n,char* v,size_t c){const char* h=request_header(r,n);if(!h||strlen(h)>=c)return ESP_FAIL;strcpy(v,h);return ESP_OK;}
++esp_err_t httpd_resp_set_hdr(httpd_req_t* r,const char* n,const char* v){(void)r;assert(n&&v);return ESP_OK;}
++esp_err_t httpd_resp_set_type(httpd_req_t* r,const char* t){(void)r;assert(!strcmp(t,"application/json"));return ESP_OK;}
++esp_err_t httpd_resp_set_status(httpd_req_t* r,const char* s){r->status=(unsigned)atoi(s);return ESP_OK;}
++esp_err_t httpd_resp_send(httpd_req_t* r,const char* c,ptrdiff_t n){size_t l=n<0?strlen(c):(size_t)n;assert(l<sizeof(r->response));memcpy(r->response,c,l);r->response[l]=0;return ESP_OK;}
++esp_err_t httpd_resp_sendstr(httpd_req_t* r,const char* c){return httpd_resp_send(r,c,-1);}
++int httpd_req_recv(httpd_req_t* r,char* b,size_t n){size_t left=strlen(r->body)-r->body_read;if(n>left)n=left;memcpy(b,r->body+r->body_read,n);r->body_read+=n;return (int)n;}
++esp_err_t httpd_ssl_start(httpd_handle_t* h,const httpd_ssl_config_t* c)
++{assert(c->port_secure==8444&&c->httpd.ctrl_port==32769&&c->httpd.recv_wait_timeout==5&&c->servercert_len&&c->prvtkey_len);if(server_fail)return ESP_FAIL;*h=(void*)1;return ESP_OK;}
++esp_err_t httpd_ssl_stop(httpd_handle_t h){assert(h);if(stop_fail){stop_fail=false;return ESP_FAIL;}return ESP_OK;}
++esp_err_t httpd_register_uri_handler(httpd_handle_t h,const httpd_uri_t* r){assert(h&&r->handler&&!strcmp(r->uri,"/api/firmware"));return step();}
++static httpd_req_t request(void)
++{
++ return (httpd_req_t){.method=HTTP_POST,.host="192.0.2.1:8444",.origin="https://192.0.2.1:8444",.marker="1",
++ .authorization="Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
++ .content_type="application/octet-stream",.body="synthetic image",.content_len=15,.status=200,
++ .image_digest="0000000000000000000000000000000000000000000000000000000000000000",
++ .asset_digest="0000000000000000000000000000000000000000000000000000000000000000"};
++}
++static void run_worker(void){cycles=0;if(!setjmp(worker_done))update_worker(NULL);}
++int main(void)
++{
++ strcpy(update_address,"192.0.2.1");httpd_req_t r=request();assert(update_status(&r)==ESP_OK&&r.status==200&&strstr(r.response,"signed_updates_required"));
++ r=request();r.authorization=NULL;for(unsigned i=0;i<5;++i)assert(update_status(&r)==ESP_OK&&r.status==401);r=request();assert(update_status(&r)==ESP_OK&&r.status==401);now+=60000001;assert(update_status(&r)==ESP_OK);
++ r=request();r.host="evil.example";assert(update_upload(&r)==ESP_OK&&r.status==403&&!begins);
++ r=request();r.origin=NULL;assert(update_upload(&r)==ESP_OK&&r.status==403&&!begins);
++ r=request();r.authorization="Bearer wrong";assert(update_upload(&r)==ESP_OK&&r.status==401&&!begins);
++ for(unsigned invalid=0;invalid<6;++invalid){r=request();if(invalid==0)r.content_len=0;if(invalid==1)r.content_len=8193;if(invalid==2)r.content_type="text/plain";if(invalid==3)r.image_digest="wrong";if(invalid==4)r.asset_digest=NULL;if(invalid==5)no_next=true;assert(update_upload(&r)==ESP_OK&&r.status==400&&!begins);no_next=false;}
++ r=request();r.asset_digest="1000000000000000000000000000000000000000000000000000000000000000";assert(update_upload(&r)==ESP_OK&&r.status==409&&!begins);
++ busy=true;r=request();assert(update_upload(&r)==ESP_OK&&r.status==409);busy=false;status.active=true;r=request();assert(update_upload(&r)==ESP_OK&&r.status==409);status.active=false;
++ voice_busy=true;r=request();assert(update_upload(&r)==ESP_OK&&r.status==409);voice_busy=false;
++ for(unsigned failure=1;failure<=3;++failure){stage=0;fail_stage=failure;r=request();assert(update_upload(&r)==ESP_OK&&r.status==422);}fail_stage=0;
++ allocation_fail=true;r=request();assert(update_upload(&r)==ESP_OK&&r.status==422);allocation_fail=false;
++ r=request();r.content_len=16;assert(update_upload(&r)==ESP_OK&&r.status==422);
++ expire=true;r=request();assert(update_upload(&r)==ESP_OK&&r.status==422);expire=false;
++ stage=0;r=request();assert(update_upload(&r)==ESP_OK&&r.status==202&&strstr(r.response,"restarting"));assert(aborts&&release_calls&&received&&finishes);
++ r=request();assert(kira_http_json(&r,NULL)==ESP_OK&&r.status==503);
++ assert(!kira_http_header(&r,"Absent","value"));char long_host[140];memset(long_host,'a',139);long_host[139]=0;r.host=long_host;assert(!kira_http_origin(&r,long_host,8444,false));
++ status.configured=false;assert(kira_web_ota_init()==ESP_ERR_INVALID_STATE);status.configured=true;task_fail=true;assert(kira_web_ota_init()==ESP_ERR_NO_MEM);task_fail=false;assert(kira_web_ota_init()==ESP_OK&&worker_entry==update_worker);assert(kira_web_ota_init()==ESP_ERR_INVALID_STATE);
++ network.connected=network.clock_ready=true;strcpy(network.address,"192.0.2.1");stage=0;run_worker();assert(listener_ready&&update_server);
++ stop_fail=true;network.connected=false;run_worker();
++ if(update_server){assert(httpd_ssl_stop(update_server)==ESP_OK);update_server=NULL;}
++ if(update_identity){free(update_identity);update_identity=NULL;}
++ network.connected=true;allocation_fail=true;run_worker();allocation_fail=false;
++ for(unsigned failure=1;failure<=3;++failure){stage=0;fail_stage=failure;network.connected=true;run_worker();if(update_server){assert(httpd_ssl_stop(update_server)==ESP_OK);update_server=NULL;}if(update_identity){free(update_identity);update_identity=NULL;}}
++ fail_stage=0;server_fail=true;network.connected=true;run_worker();server_fail=false;
++ if(update_identity)free(update_identity);
++ puts("OTA HTTPS authentication, cooldown, origin, bounds, resources, failures and listener recovery passed.");return 0;
++}
+--- /dev/null
++++ b/firmware/tests/ota_platform_stubs.h
+@@ -0,0 +1,48 @@
++// Author: Emmanuel COLUSSI
++// Copyright (c) 2026 Emmanuel COLUSSI
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "config_platform_stubs.h"
++#include <string.h>
++#define ESP_IMAGE_HEADER_MAGIC 0xe9
++#define ESP_APP_DESC_MAGIC_WORD 0xabcd5432
++#define ESP_PARTITION_TYPE_DATA 1
++#define ESP_PARTITION_SUBTYPE_ANY 255
++#define ESP_PARTITION_MMAP_DATA 0
++#define ESP_OTA_IMG_UNDEFINED 0
++#define ESP_OTA_IMG_VALID 2
++#define ESP_OTA_IMG_PENDING_VERIFY 1
++typedef int esp_ota_img_states_t;
++typedef unsigned esp_ota_handle_t;
++typedef unsigned esp_partition_mmap_handle_t;
++typedef struct { size_t size; char label[16]; } esp_partition_t;
++typedef struct { unsigned char magic; unsigned char other[23]; } esp_image_header_t;
++typedef struct { unsigned char data[8]; } esp_image_segment_header_t;
++typedef struct { unsigned magic_word; char project_name[32], version[32]; unsigned char app_elf_sha256[32]; } esp_app_desc_t;
++typedef struct { unsigned value; } mbedtls_sha256_context;
++void mbedtls_sha256_init(mbedtls_sha256_context*);
++int mbedtls_sha256_starts(mbedtls_sha256_context*, int);
++int mbedtls_sha256_update(mbedtls_sha256_context*, const unsigned char*, size_t);
++int mbedtls_sha256_finish(mbedtls_sha256_context*, unsigned char*);
++int mbedtls_sha256(const unsigned char*, size_t, unsigned char*, int);
++void mbedtls_sha256_free(mbedtls_sha256_context*);
++int mbedtls_ct_memcmp(const void*, const void*, size_t);
++void mbedtls_platform_zeroize(void*, size_t);
++const esp_app_desc_t* esp_app_get_description(void);
++const esp_partition_t* esp_ota_get_running_partition(void);
++const esp_partition_t* esp_ota_get_next_update_partition(const esp_partition_t*);
++esp_err_t esp_ota_get_state_partition(const esp_partition_t*, esp_ota_img_states_t*);
++esp_err_t esp_ota_begin(const esp_partition_t*, size_t, esp_ota_handle_t*);
++esp_err_t esp_ota_write(esp_ota_handle_t, const void*, size_t);
++esp_err_t esp_ota_end(esp_ota_handle_t);
++esp_err_t esp_ota_abort(esp_ota_handle_t);
++esp_err_t esp_ota_set_boot_partition(const esp_partition_t*);
++esp_err_t esp_ota_get_partition_description(const esp_partition_t*, esp_app_desc_t*);
++esp_err_t esp_ota_mark_app_valid_cancel_rollback(void);
++esp_err_t esp_ota_mark_app_invalid_rollback_and_reboot(void);
++bool esp_ota_check_rollback_is_possible(void);
++esp_err_t nvs_flash_init_partition(const char*);
++esp_err_t nvs_open_from_partition(const char*, const char*, int, nvs_handle_t*);
++const esp_partition_t* esp_partition_find_first(int,int,const char*);
++esp_err_t esp_partition_mmap(const esp_partition_t*,size_t,size_t,int,const void**,esp_partition_mmap_handle_t*);
++void esp_partition_munmap(esp_partition_mmap_handle_t);
+--- a/firmware/tests/power_test.c
++++ b/firmware/tests/power_test.c
+@@ -8,0 +9 @@
++#include "../components/kira_maintenance/kira_maintenance.c"
+@@ -109,0 +111 @@
++    current_owner = KIRA_MAINTENANCE_NONE;
+--- /dev/null
++++ b/firmware/tests/resource_model_test.c
+@@ -0,0 +1,53 @@
++// Author: Emmanuel COLUSSI
++// Copyright (c) 2026 Emmanuel COLUSSI
++// SPDX-License-Identifier: MIT
++#include "kira_resource_model.h"
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++
++static void word(uint8_t* data, unsigned offset, uint32_t value)
++{
++    for (unsigned byte = 0; byte < 4; ++byte)
++        data[offset + byte] = (uint8_t)(value >> (byte * 8));
++}
++
++int main(void)
++{
++    uint8_t data[96] = {0};
++    memcpy(data, "KIRAAS01", 8);
++    word(data, 8, 1);
++    word(data, 12, 2);
++    word(data, 16, sizeof(data));
++    word(data, 20, 32);
++    word(data, 24, 64);
++    word(data, 36, 64);
++    word(data, 40, 2);
++    word(data, 48, 1);
++    word(data, 52, 80);
++    word(data, 56, 4);
++    assert(kira_resource_validate(data, sizeof(data), 2));
++    kira_resource_view_t view = {0};
++    assert(kira_resource_read(data, sizeof(data), 1, &view));
++    assert(view.data == data + 80 && view.size == 4);
++    assert(!kira_resource_read(NULL, sizeof(data), 0, &view));
++    assert(!kira_resource_read(data, 31, 0, &view));
++    assert(!kira_resource_read(data, sizeof(data), 0, NULL));
++    assert(!kira_resource_read(data, sizeof(data), 2, &view));
++    assert(!kira_resource_validate(NULL, sizeof(data), 2));
++    assert(!kira_resource_validate(data, 31, 2));
++    assert(!kira_resource_validate(data, sizeof(data), 0));
++    assert(!kira_resource_validate(data, sizeof(data), 65));
++    uint8_t changed[sizeof(data)];
++    const unsigned offsets[] = { 0, 8, 12, 20, 24, 28, 32, 44, 40, 40, 36, 36, 52, 56, 16, 16 };
++    const uint32_t values[] = { 0, 2, 3, 16, 80, 1, 1, 1, 0, 1, 65, 16, 64, 0xfffffff0, 128, 63 };
++    for (unsigned index = 0; index < sizeof(offsets) / sizeof(offsets[0]); ++index)
++    {
++        memcpy(changed, data, sizeof(data));
++        word(changed, offsets[index], values[index]);
++        assert(!kira_resource_validate(changed, sizeof(changed), 2));
++        assert(!kira_resource_read(changed, sizeof(changed), 0, &view));
++    }
++    puts("Resource pack layout, alignment, range overflow, overlap and immutable views passed.");
++    return 0;
++}
+--- /dev/null
++++ b/firmware/tests/resource_storage_fixture.inc
+@@ -0,0 +1,8 @@
++// Author: Emmanuel COLUSSI
++// Copyright (c) 2026 Emmanuel COLUSSI
++// SPDX-License-Identifier: MIT
++#define KIRA_RESOURCE_PACK_SIZE 434U
++static const uint8_t resource_expected_sha256[32]={0};
++kira_blob_t kira_base, kira_mouth_frames[KIRA_MOUTH_COUNT], kira_eyes_frames[2];
++const kira_region_t kira_mouth_region={0},kira_eyes_region={0};
++kira_message_t kira_messages[KIRA_MESSAGE_COUNT];
+--- /dev/null
++++ b/firmware/tests/resource_storage_test.c
+@@ -0,0 +1,34 @@
++// Author: Emmanuel COLUSSI
++// Copyright (c) 2026 Emmanuel COLUSSI
++// SPDX-License-Identifier: MIT
++#include "ota_platform_stubs.h"
++#include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
++#define KIRA_RESOURCE_METADATA "resource_storage_fixture.inc"
++#include "../components/kira_assets/kira_assets.c"
++static uint8_t pack[KIRA_RESOURCE_PACK_SIZE];
++static esp_partition_t storage={KIRA_RESOURCE_PACK_SIZE,"kira_assets"};
++static bool absent,map_fail,hash_fail,digest_fail;
++static unsigned unmapped;
++const esp_partition_t* esp_partition_find_first(int t,int s,const char* n){assert(t==1&&s==255&&!strcmp(n,"kira_assets"));return absent?NULL:&storage;}
++esp_err_t esp_partition_mmap(const esp_partition_t* p,size_t o,size_t n,int t,const void** b,esp_partition_mmap_handle_t* h){assert(p==&storage&&!o&&n==sizeof(pack)&&!t);if(map_fail)return ESP_FAIL;*b=pack;*h=1;return ESP_OK;}
++void esp_partition_munmap(esp_partition_mmap_handle_t h){assert(h==1);++unmapped;}
++int mbedtls_sha256(const unsigned char* p,size_t n,unsigned char* d,int t){assert(p==pack&&n==sizeof(pack)&&!t);memset(d,digest_fail?1:0,32);return hash_fail?ESP_FAIL:ESP_OK;}
++static void word(unsigned o,uint32_t v){for(unsigned i=0;i<4;++i)pack[o+i]=(uint8_t)(v>>(8*i));}
++int main(void)
++{
++ memcpy(pack,"KIRAAS01",8);word(8,1);word(12,13);word(16,sizeof(pack));word(20,32);word(24,240);
++ for(unsigned i=0;i<13;++i){word(32+16*i,i);word(36+16*i,240+16*i);word(40+16*i,2);}
++ absent=true;assert(kira_assets_init()==ESP_ERR_INVALID_SIZE);absent=false;
++ storage.size=1;assert(kira_assets_init()==ESP_ERR_INVALID_SIZE);storage.size=sizeof(pack);
++ map_fail=true;assert(kira_assets_init()==ESP_FAIL);map_fail=false;
++ pack[0]=0;assert(kira_assets_init()==ESP_ERR_INVALID_RESPONSE&&!resource_memory);pack[0]='K';
++ hash_fail=true;assert(kira_assets_init()==ESP_ERR_INVALID_RESPONSE);hash_fail=false;
++ digest_fail=true;assert(kira_assets_init()==ESP_ERR_INVALID_RESPONSE);digest_fail=false;
++ assert(kira_assets_init()==ESP_OK&&kira_assets_init()==ESP_OK&&unmapped==3);
++ assert(kira_base.start==pack+240&&kira_base.end==pack+242);
++ assert(kira_mouth_frames[6].start==pack+352&&kira_eyes_frames[1].start==pack+384&&kira_messages[2].pcm.start==pack+432);
++ assert(!assign_blob(13,&kira_base));assert(kira_assets_sha256()==resource_expected_sha256);
++ puts("Resource mapping, immutable hash compatibility, allocation errors and descriptor offsets passed.");return 0;
++}
+--- a/firmware/tests/voice_shutdown_test.c
++++ b/firmware/tests/voice_shutdown_test.c
+@@ -157,0 +158 @@
++    assert(kira_voice_set_configuration_active(true) == ESP_ERR_INVALID_STATE);
+--- a/firmware/tests/web_handler_test.c
++++ b/firmware/tests/web_handler_test.c
+@@ -3,0 +4,3 @@
++#include "../components/kira_web/kira_http.c"
++bool kira_ota_in_progress(void) { return false; }
++esp_err_t kira_web_identity_init(void) { return ESP_OK; }
+--- a/firmware/tests/web_platform_stubs.h
++++ b/firmware/tests/web_platform_stubs.h
+@@ -13 +13 @@
+-    const char *host, *origin, *marker, *cookie, *content_type, *body;
++    const char *host, *origin, *marker, *cookie, *content_type, *body, *authorization, *image_digest, *asset_digest;
+@@ -20 +20,2 @@
+-    struct { unsigned task_priority, max_open_sockets, max_uri_handlers, max_resp_headers, backlog_conn; } httpd;
++    struct { unsigned ctrl_port, stack_size, recv_wait_timeout, send_wait_timeout, task_priority, max_open_sockets, max_uri_handlers, max_resp_headers, backlog_conn; } httpd;
++    unsigned port_secure;
+--- a/scripts/build-firmware.sh
++++ b/scripts/build-firmware.sh
+@@ -25 +25,2 @@
+-idf.py build
++python "$repo_dir/scripts/pack_resources.py" "$repo_dir"
++idf.py "$@" build
+--- /dev/null
++++ b/scripts/pack_resources.py
+@@ -0,0 +1,172 @@
++# Author: Emmanuel COLUSSI
++# Copyright (c) 2026 Emmanuel COLUSSI
++# SPDX-License-Identifier: MIT
++
++import argparse
++import hashlib
++import json
++import os
++import re
++import struct
++from itertools import pairwise
++from pathlib import Path
++
++RESOURCE_NAMES = (
++    "base",
++    "mouth_rest",
++    "mouth_m_small",
++    "mouth_m_mid",
++    "mouth_m_open",
++    "mouth_m_round",
++    "mouth_m_ou",
++    "mouth_m_teeth",
++    "eyes_rest",
++    "eyes_e_closed",
++    "audio_greeting",
++    "audio_home",
++    "audio_completed",
++)
++MAGIC = b"KIRAAS01"
++MAXIMUM_PACK_BYTES = 0x310000
++
++
++def pack_resources(resources: list[bytes]) -> bytes:
++    if len(resources) != len(RESOURCE_NAMES):
++        raise ValueError("The resource count differs from the supported layout.")
++    offset = 32 + 16 * len(resources)
++    table = bytearray()
++    payload = bytearray()
++    for index, data in enumerate(resources):
++        if not data or len(data) % 2:
++            raise ValueError("Every resource must contain complete 16 bit samples.")
++        padding = (-offset) % 16
++        payload.extend(bytes(padding))
++        offset += padding
++        table.extend(struct.pack("<4I", index, offset, len(data), 0))
++        payload.extend(data)
++        offset += len(data)
++    if offset > MAXIMUM_PACK_BYTES:
++        raise ValueError("The resource pack exceeds its partition capacity.")
++    header = MAGIC + struct.pack(
++        "<6I", 1, len(resources), offset, 32, 32 + len(table), 0
++    )
++    return header + table + payload
++
++
++def storage_source(manifest: dict, generated: str, pack: bytes) -> str:
++    artwork = manifest["artwork"]
++    if (artwork["width"], artwork["height"]) != (720, 720):
++        raise ValueError("The resource dimensions differ from the supported display.")
++    lines = [
++        "// Author: Emmanuel COLUSSI",
++        "// Copyright (c) 2026 Emmanuel COLUSSI",
++        "// SPDX-License-Identifier: MIT",
++        "// Generated resource metadata. Regenerate through the build helper.",
++        f"#define KIRA_RESOURCE_PACK_SIZE {len(pack)}U",
++        "static const uint8_t resource_expected_sha256[32] = {"
++        + ",".join(str(value) for value in hashlib.sha256(pack).digest())
++        + "};",
++        "kira_blob_t kira_base;",
++        "kira_blob_t kira_mouth_frames[KIRA_MOUTH_COUNT];",
++        "kira_blob_t kira_eyes_frames[2];",
++    ]
++    for name in ("mouth", "eyes"):
++        region = artwork["regions"][name]
++        values = [region[key] for key in ("x", "y", "w", "h")]
++        if any(type(value) is not int or value < 0 for value in values):
++            raise ValueError("A resource region has invalid coordinates.")
++        x, y, width, height = values
++        if not width or not height or x + width > 720 or y + height > 720:
++            raise ValueError("A resource region exceeds the display bounds.")
++        lines.append(
++            f"const kira_region_t kira_{name}_region = {{{x},{y},{width},{height}}};"
++        )
++    messages = []
++    for name in ("greeting", "home", "completed"):
++        pattern = (
++            rf"static const kira_cue_t cues_{name}\[\] = (\{{(?:\{{\d+, \d+\}},?)+\}});"
++        )
++        match = re.search(pattern, generated)
++        message = re.search(
++            rf"\{{\{{audio_{name}_start, audio_{name}_end\}}, cues_{name}, (\d+), (\d+)\}}",
++            generated,
++        )
++        if not match or not message:
++            raise ValueError("The generated audio cue metadata is incomplete.")
++        cues = [
++            (int(time), int(shape))
++            for time, shape in re.findall(r"\{(\d+), (\d+)\}", match[1])
++        ]
++        count, duration = map(int, message.groups())
++        if (
++            len(cues) != count
++            or not 0 < count <= 4096
++            or not 0 < duration <= 120000
++            or any(shape >= 7 or time > duration for time, shape in cues)
++            or any(first[0] >= second[0] for first, second in pairwise(cues))
++        ):
++            raise ValueError("The generated audio cue metadata is invalid.")
++        lines.append(f"static const kira_cue_t cues_{name}[] = {match[1]};")
++        messages.append(f"{{{{NULL,NULL}},cues_{name},{count},{duration}}}")
++    lines.append(
++        "kira_message_t kira_messages[KIRA_MESSAGE_COUNT] = {"
++        + ",".join(messages)
++        + "};"
++    )
++    return "\n".join(lines) + "\n"
++
++
++def atomic_write(path: Path, data: bytes) -> None:
++    temporary = path.with_name(path.name + ".tmp")
++    try:
++        with temporary.open("wb") as stream:
++            stream.write(data)
++            stream.flush()
++            os.fsync(stream.fileno())
++        temporary.replace(path)
++    finally:
++        temporary.unlink(missing_ok=True)
++
++
++def prepare(source: Path) -> dict:
++    component = source / "firmware/components/kira_assets"
++    manifest = json.loads((component / "asset-manifest.json").read_text())
++    files = manifest["files"]
++    if [item["name"] for item in files] != list(RESOURCE_NAMES):
++        raise ValueError("The generated resource inventory changed.")
++    resources = []
++    for item in files:
++        data = (component / "data" / (item["name"] + ".bin")).read_bytes()
++        if (
++            len(data) != item["bytes"]
++            or hashlib.sha256(data).hexdigest() != item["sha256"]
++        ):
++            raise ValueError("Generated resource content differs from its manifest.")
++        resources.append(data)
++    pack = pack_resources(resources)
++    metadata = storage_source(
++        manifest, (component / "kira_assets_generated.inc").read_text(), pack
++    )
++    result = {
++        "formatVersion": 1,
++        "bytes": len(pack),
++        "sha256": hashlib.sha256(pack).hexdigest(),
++        "resourceCount": len(resources),
++    }
++    atomic_write(component / "data/resource-pack.bin", pack)
++    atomic_write(component / "kira_assets_storage.inc", metadata.encode())
++    atomic_write(
++        component / "resource-pack.json", (json.dumps(result, indent=2) + "\n").encode()
++    )
++    return result
++
++
++def main() -> None:
++    parser = argparse.ArgumentParser()
++    parser.add_argument("source", type=Path)
++    options = parser.parse_args()
++    print(json.dumps(prepare(options.source.resolve())))
++
++
++if __name__ == "__main__":
++    main()

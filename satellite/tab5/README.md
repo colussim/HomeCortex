@@ -1,4 +1,14 @@
-# TAB5 voice dialogue and certificate preservation
+# TAB5 firmware integration
+
+## Signed updates in 0.3.1
+
+The [OTA guide](OTA.md) describes the initial USB partition migration, signed
+application updates over verified HTTPS, private administration credentials and
+SDK rollback. The [OTA source manifest](ota-source-manifest.json) and
+[exact source patch](patches/0004-add-signed-ota.patch) extend the 0.2.38 archive.
+Verify every baseline hash before applying the zero context patch. Preserve the
+previous dialogue and certificate corrections. This layout requires a controlled
+USB migration, rather than the older application only installation procedure.
 
 ## Bounded dialogue in 0.2.38
 
@@ -111,9 +121,9 @@ baseline hash check and `git apply --unidiff-zero` procedure. It defines the
 already declared progress symbols directly, preserving the existing assembler
 symbol names and native host behavior. Firmware runtime code is unchanged.
 
-The six security rules cover direct peer and hostname verification bypasses,
+The seven security rules cover direct peer and hostname verification bypasses,
 cleartext client transport, unbounded formatting, shell execution and direct
-credential logging. Every rule has positive and negative C and C++ fixtures.
+credential logging, plus direct flash writes that bypass the SDK OTA transaction. Every rule has positive and negative C and C++ fixtures.
 The initializer fixtures also reject unrelated numeric initializations, which
 must not be classified as hostname verification bypasses. Native duplication
 fixtures require positive C and C++ clone pairs and separate negative C/header

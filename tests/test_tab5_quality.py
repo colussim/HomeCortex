@@ -29,7 +29,10 @@ class Tab5QualityTests(unittest.TestCase):
         (self.source / "firmware/main").mkdir()
         self.sdkconfig = self.source / "firmware/sdkconfig"
         self.sdkconfig.write_text(
-            "CONFIG_MBEDTLS_SSL_PROTO_TLS1_2=y\nCONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y\n"
+            "".join(
+                name + "=y\n"
+                for name in self.policy["compileSecurity"]["requiredEnabled"]
+            )
         )
         native = self.source / "firmware/tests/example.c"
         native.parent.mkdir()

@@ -84,3 +84,17 @@ void security_fixtures(void *tls, void *client, char *output, const char *text,
     // ok: c.no-secret-logging
     ESP_LOGI("fixture", "Authentication rejected");
 }
+
+void firmware_write_fixtures(void* partition, void* data)
+{
+    // ruleid: c.no-raw-firmware-write
+    esp_flash_write(partition, data, 0, 4096);
+    // ruleid: c.no-raw-firmware-write
+    spi_flash_write(0, data, 4096);
+    // ruleid: c.no-raw-firmware-write
+    esp_partition_write(partition, 0, data, 4096);
+    // ruleid: c.no-raw-firmware-write
+    esp_partition_write_raw(partition, 0, data, 4096);
+    // ok: c.no-raw-firmware-write
+    esp_ota_write(transaction, data, 4096);
+}
