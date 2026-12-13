@@ -1,5 +1,41 @@
 # TAB5 firmware integration
 
+## Framed identity audio in 0.3.3
+
+The [playback correction](patches/0007-use-framed-identity-audio.patch) targets
+the exact 0.3.2 files in the [identity manifest](identity-source-manifest.json).
+Version 0.3.2 did not pass physical acceptance. The wake acknowledgement was
+reported as clear while identity playback remained unusable. Software completion
+logs alone did not establish audible output quality.
+
+The French identity cue now plays an application embedded 16 kHz mono WAV through
+the WAV reader. It contains the complete existing introduction, with 250
+milliseconds of leading silence and 150 milliseconds of trailing silence.
+The words, voice and playback speed are preserved. The cue no longer uses the
+48 kHz shared resource reader. The added silence provides a bounded codec start
+and finish margin. This is a targeted playback correction, not a confirmed
+diagnosis of every reported acoustic symptom.
+
+Verify every baseline hash before applying the zero context patch. Copy
+[the archived WAV](audio/introduction_fr.wav) to the native path recorded in the
+manifest, then verify all candidate hashes. The source PCM hash and deterministic
+FFmpeg transformation are recorded in the manifest. The compiled WAV is part of
+the signed application. The shared resource digest, partition layout, models,
+private settings and wake acknowledgement remain unchanged.
+
+```mermaid
+flowchart LR
+  Request[Authenticated identity reply] --> Cue[French local introduction cue]
+  Cue --> WAV[Application embedded 16 kHz WAV]
+  WAV --> Reader[Existing WAV playback session]
+  Reader --> End[Explicit conversation closure]
+```
+
+Run the native host tests with coverage, the native security and duplication
+profile, and the full signed ESP-IDF build. Physical acceptance must separately
+confirm the complete response on the actual TAB5. Keep automatic continuation
+disabled until that acceptance and its separate dialogue qualification succeed.
+
 ## Local identity in 0.3.2
 
 The [identity correction](patches/0006-use-local-identity-reply.patch) targets the

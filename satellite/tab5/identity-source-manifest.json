@@ -1,0 +1,41 @@
+{
+  "baseline_version": "0.3.2",
+  "candidate_version": "0.3.3",
+  "patch_sha256": "b9efa808d8bba87eda31183155ba0366578505b2c59a3216ff9929608f4c254f",
+  "files": [
+    {
+      "path": "firmware/CMakeLists.txt",
+      "before_sha256": "73a6dafd0ef462293e431249d7a897c8b9f55c10cd7ddb318e3ddbf3657025ab",
+      "after_sha256": "242a88fe1d32da38dc5cbe50cf9333c268d97f56674a4848abc97c3995d9ece6"
+    },
+    {
+      "path": "firmware/components/kira_voice/CMakeLists.txt",
+      "before_sha256": "8367431bb09e240df68627ffe55884108b1e2ca8e6e5e0c21dc2ab5690cc7c48",
+      "after_sha256": "3e159b82a02a62f79855feb6cef64f1b60a0aed13c5d14993f29972f0259419a"
+    },
+    {
+      "path": "firmware/components/kira_voice/kira_voice.c",
+      "before_sha256": "38160cee16f510ff7c35a1ecfad7f40c7e9b4c067d1b8bec6391197af185c8be",
+      "after_sha256": "f98a276798daf874bf0c52b83e63f31fb294260c08ba05ff7dff90e6a8a42dd2"
+    },
+    {
+      "path": "firmware/tests/voice_shutdown_test.c",
+      "before_sha256": "a503d9ce3a3b94b3cb6fe6d875ddcf700be0c6f63402170156aef7328983ed8f",
+      "after_sha256": "56867679a06dc9028ab8b3bdf84bb871bf5aed73b2499f6d2ccf2d1bd048b4a7"
+    },
+    {
+      "path": "firmware/components/kira_voice/audio/introduction_fr.wav",
+      "before_sha256": null,
+      "after_sha256": "387ec8a4ac840a223c03ec8e661cea3e4419fc501ab087b1d16828656c085917",
+      "archive_path": "satellite/tab5/audio/introduction_fr.wav"
+    }
+  ],
+  "audio_provenance": {
+    "source_path": "firmware/components/kira_assets/data/audio_greeting.bin",
+    "source_sha256": "16d6a10077b7f0babe335bd4a2e73f9554ee0975ac4afc92778a62b70d773add",
+    "source_format": "48000 Hz mono signed 16 bit little endian PCM",
+    "transformation": "ffmpeg aresample=16000,adelay=250,apad=pad_dur=0.15, PCM s16le WAV, no metadata, bitexact flags",
+    "transcript": "Bonjour, je suis Kira. Comment je peux t'aider ?",
+    "new_recording": false
+  }
+}

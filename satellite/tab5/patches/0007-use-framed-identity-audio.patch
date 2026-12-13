@@ -1,0 +1,47 @@
+--- a/firmware/CMakeLists.txt
++++ b/firmware/CMakeLists.txt
+@@ -3 +3 @@
+-set(PROJECT_VER "0.3.2")
++set(PROJECT_VER "0.3.3")
+--- a/firmware/components/kira_voice/CMakeLists.txt
++++ b/firmware/components/kira_voice/CMakeLists.txt
+@@ -4 +4 @@
+-    EMBED_FILES "audio/thinking_fr.wav" "audio/thinking_en.wav")
++    EMBED_FILES "audio/thinking_fr.wav" "audio/thinking_en.wav" "audio/introduction_fr.wav")
+--- a/firmware/components/kira_voice/kira_voice.c
++++ b/firmware/components/kira_voice/kira_voice.c
+@@ -18,0 +19,2 @@
++extern const uint8_t introduction_fr_start[] __asm__("_binary_introduction_fr_wav_start");
++extern const uint8_t introduction_fr_end[] __asm__("_binary_introduction_fr_wav_end");
+@@ -117 +119,2 @@
+-            error = kira_audio_play_local(KIRA_AUDIO_GREETING_MESSAGE, cancelled);
++            error = kira_audio_play_wav(introduction_fr_start,
++                (size_t)(introduction_fr_end - introduction_fr_start), cancelled);
+--- a/firmware/tests/voice_shutdown_test.c
++++ b/firmware/tests/voice_shutdown_test.c
+@@ -19,0 +20 @@
++const uint8_t introduction_fr_start[] = { 3 };
+@@ -21,0 +23 @@
++__asm__(".globl _binary_introduction_fr_wav_end\n.set _binary_introduction_fr_wav_end, _binary_introduction_fr_wav_start+1");
+@@ -55,3 +57 @@
+-    if (message == KIRA_AUDIO_GREETING_MESSAGE)
+-        ++introduction_plays;
+-    else if (message == KIRA_AUDIO_COMPLETED_MESSAGE)
++    if (message == KIRA_AUDIO_COMPLETED_MESSAGE)
+@@ -78,0 +79,8 @@
++    if (wav == introduction_fr_start)
++    {
++        assert(bytes == 1 && cancel && !cancel() && state.phase == KIRA_VOICE_SPEAKING);
++        ++introduction_plays;
++        if (cancel_local_play)
++            cancel_requested = true;
++        return local_error;
++    }
+@@ -251,0 +260,4 @@
++    cancel_local_play = true;
++    assert(conversation(MANUAL_REQUEST) == ESP_OK && cancelled() && introduction_plays == 3);
++    cancel_local_play = cancel_requested = false;
++    assert(!followup_captures && syntheses == before_synthesis);
+@@ -253 +265 @@
+-    assert(conversation(MANUAL_REQUEST) == ESP_OK && introduction_plays == 2);
++    assert(conversation(MANUAL_REQUEST) == ESP_OK && introduction_plays == 3);
