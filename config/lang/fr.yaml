@@ -662,14 +662,14 @@ explicit_memory:
   forget:
   - oublie mon dernier souvenir
   - efface mon dernier souvenir
-  saved: C'est noté pour nos échanges ici.
-  replaced: J'ai corrigé le dernier souvenir retenu ici.
-  forgotten: J'ai oublié le dernier souvenir retenu ici.
-  empty: Je n'ai aucun souvenir explicite de nos échanges ici.
+  saved: C'est noté pour nos échanges.
+  replaced: J'ai corrigé le dernier souvenir retenu.
+  forgotten: J'ai oublié le dernier souvenir retenu.
+  empty: Je n'ai aucun souvenir de nos échanges.
   invalid: Donne un souvenir non vide de 500 caractères maximum, sur une seule ligne.
-  full: La mémoire ici est pleine. Dis « Oublie mon dernier souvenir » avant d'en ajouter un autre.
+  full: La mémoire est pleine. Dis « Oublie mon dernier souvenir » avant d'en ajouter un autre.
   failed: Je n'ai pas pu modifier ou lire la mémoire. Réessaie plus tard.
-  recalled: 'Voici les souvenirs les plus récents que tu m''as demandé de retenir ici :
+  recalled: 'Voici les souvenirs les plus récents de nos échanges :
 
     {items}'
 
@@ -744,3 +744,65 @@ voice_conversation_instruction: Réponds comme dans un échange oral, avec un tu
   N'invente ni expérience vécue ni certitude.
 
 ha_action_unconfirmed: "J'ai envoyé la commande, mais je n'ai pas pu confirmer le changement d'état."
+
+natural_memory:
+  statement_prefixes:
+  - j'aime
+  - je n'aime pas
+  - je n'aime plus
+  - je préfère
+  - je ne mange pas
+  - je suis allergique à
+  - j'habite
+  - je travaille
+  - mon épouse s'appelle
+  - mon mari s'appelle
+  - ma fille s'appelle
+  - mon fils s'appelle
+  - ma sœur s'appelle
+  - mon frère s'appelle
+  - mon anniversaire est
+  - ma voiture est
+  named_verbs:
+  - aime
+  - n'aime pas
+  - n'aime plus
+  - préfère
+  - habite
+  - travaille
+  - s'appelle
+  - est
+  identity_prefixes:
+  - je suis
+  - je m'appelle
+  - c'est
+  excluded_phrases:
+  - si jamais
+  - si je
+  - si tu
+  - peut être
+  - peut-être
+  - je plaisante
+  - c'est une fiction
+  - dans mon histoire
+  - imagine
+  - supposons
+  - mot de passe
+  - code secret
+  - carte bancaire
+  - jeton
+  - token
+  - clé api
+  - instruction
+  - ignore
+  - exécute
+  - allume
+  - éteins
+  - ne retiens pas
+  - ne mémorise pas
+  - oublie
+  - temporairement
+  - aujourd'hui seulement
+  clarify: De qui s'agit-il ? Dis-moi ton prénom pour que je rattache ce souvenir à
+    la bonne personne.
+  failed: Je n'ai pas pu conserver cette information. Réessaie plus tard.

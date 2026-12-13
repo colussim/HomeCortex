@@ -58,7 +58,7 @@ class MemoryPersistenceTests(unittest.TestCase):
         self.memory.close()
         self.memory.init()
         versions = self.memory._conn.execute("SELECT version FROM homecortex_memory_migrations").fetchall()
-        self.assertEqual([row[0] for row in versions], [1, 2, 3])
+        self.assertEqual([row[0] for row in versions], [1, 2, 3, 4])
         self.assertEqual(self.memory.list_explicit_notes(1), ["Private note"])
         self.assertEqual(self.memory.get_facts(), ["Legacy fact"])
 
@@ -168,6 +168,72 @@ class MemoryPersistenceTests(unittest.TestCase):
             rows = self.memory.get_history(identity)
             self.assertEqual(len(rows), 4)
             self.assertTrue(all(str(identity) in row["content"] for row in rows))
+
+    def test_shared_notes_retain_provenance_and_do_not_share_histories(self):
+        from services.natural_memory import MemoryPolicy
+
+        self.memory.init()
+        self.memory.save_explicit_note(1, "Existing selected note")
+        self.memory.save_explicit_note(3, "Existing private note")
+        self.memory.close()
+        self.memory.MEMORY_POLICY = MemoryPolicy((1, 2), True)
+        self.memory.init()
+        self.assertEqual(self.memory.list_explicit_notes(2), ["Existing selected note"])
+        self.memory.save_explicit_note(1, "I like tea", subject="Camille", source="conversation")
+        self.memory.save_explicit_note(2, "I like tea", subject="Camille", source="conversation")
+        self.assertEqual(self.memory.list_explicit_notes(2), ["Camille: I like tea", "Existing selected note"])
+        row = self.memory._conn.execute("SELECT satellite_id,subject,source,updated_by FROM explicit_notes WHERE subject=?", ("Camille",)).fetchone()
+        self.assertEqual(tuple(row), (1, "Camille", "conversation", 2))
+        self.memory.save_explicit_note(2, "I like tea", subject="Alex", source="conversation")
+        self.assertEqual(len(self.memory.list_explicit_notes(1)), 3)
+        self.assertEqual(self.memory.list_explicit_notes(3), ["Existing private note"])
+        self.memory.save_exchange(1, "Private channel one", "Reply")
+        self.assertEqual(self.memory.get_history(2), [])
+        self.assertIn("Camille: I like tea", self.memory.build_factual_memory_context(2))
+        self.assertNotIn("Private channel one", self.memory.build_memory_context(2))
+        self.assertNotIn("Camille", self.memory.build_memory_context(3))
+        self.assertTrue(self.memory.replace_explicit_note(2, "I prefer coffee"))
+        row = self.memory._conn.execute("SELECT satellite_id,updated_by,subject,source FROM explicit_notes WHERE content=?", ("I prefer coffee",)).fetchone()
+        self.assertEqual(tuple(row), (2, 2, "Alex", "conversation"))
+        self.assertTrue(self.memory.forget_explicit_note(1))
+        self.memory.close()
+        self.memory.init()
+        self.assertEqual(len(self.memory.list_explicit_notes(2)), 2)
+        self.memory.close()
+        self.memory.MEMORY_POLICY = MemoryPolicy((2,), True)
+        self.memory.init()
+        self.assertEqual(self.memory.list_explicit_notes(1), [])
+        self.assertEqual(len(self.memory.list_explicit_notes(2)), 2)
+
+    def test_notes_written_by_rolled_back_source_receive_a_scope_on_restart(self):
+        from services.natural_memory import MemoryPolicy
+
+        self.memory.init()
+        self.memory._conn.execute("INSERT INTO explicit_notes(satellite_id,content,updated) VALUES (?,?,?)", (1, "Synthetic older writer", "2026-01-01"))
+        self.memory._conn.commit()
+        self.memory.close()
+        self.memory.MEMORY_POLICY = MemoryPolicy((1, 2), True)
+        self.memory.init()
+        self.assertEqual(self.memory.list_explicit_notes(2), ["Synthetic older writer"])
+
+    def test_shared_capacity_and_simultaneous_writes_are_atomic(self):
+        from services.natural_memory import MemoryPolicy
+
+        self.memory.MEMORY_POLICY = MemoryPolicy((1, 2), True)
+        self.memory.init()
+        def save(index):
+            self.memory.save_explicit_note(1 if index % 2 else 2, "Synthetic note " + str(index))
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            list(executor.map(save, range(200)))
+        self.assertEqual(len(self.memory.list_explicit_notes(1)), 200)
+        self.memory.save_explicit_note(2, "Synthetic note 0")
+        with self.assertRaises(ExplicitMemoryCapacityError):
+            self.memory.save_explicit_note(2, "Overflow")
+        self.assertTrue(self.memory.forget_explicit_note(1))
+        self.memory.save_explicit_note(2, "After forgetting")
+        for subject, source in [(None, "conversation"), ("x" * 121, "conversation"), ("Bad\nName", "conversation"), ("Camille", "model")]:
+            with self.assertRaises(ValueError):
+                self.memory.save_explicit_note(1, "Synthetic content", subject=subject, source=source)
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

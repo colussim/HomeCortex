@@ -335,13 +335,62 @@ speech providers retain their configured network behavior.
 
 ---
 
+### Natural learning across chat and voice
+
+Kira owns the persistent notebook. Chat and voice are authenticated interfaces
+of the same assistant. Enable natural capture only for the selected interfaces:
+
+```yaml
+memory:
+  natural:
+    enabled: true
+    shared_channels: []
+    default_person: ""
+```
+
+Replace the empty list with the actual registered channel identities before
+enabling. An empty list with capture enabled is rejected. Include the Control
+Plane chat identity when using its authenticated proxy. Defaults keep capture
+disabled and existing channels private. Restart the core after changing members.
+
+The English and French resource rules recognize direct statements such as
+`I prefer green tea` and `Camille prefers green tea`, using configured household
+aliases for attribution. No special remember command or additional model call
+is needed. Only the first sentence of a supported assertion is retained verbatim.
+Questions, quoted statements and recognized hypothetical, action, secret and
+forgetting phrases are skipped. This conservative matcher is not a general
+semantic extractor or a guarantee that all sensitive phrases will be recognized.
+
+A recognized speaker provides personal attribution. Otherwise Kira asks which
+known household member is speaking. The answer is resolved on that channel for
+15 minutes. Pending statements expire after two minutes. These attributed facts
+are user assertions, not authenticated speaker identity or automation permission.
+A configured default person is optional and applies to all unrecognized speakers
+on the selected channels. Leave it empty for a household with multiple people.
+
+The shared notebook holds up to 200 notes. Each response receives its 20 most
+recent notes, followed by legacy reference facts within a bounded context.
+Private channels retain their existing 20 note capacity and five note context.
+Conversation history stays separate for each channel. Shared notes survive core
+restarts. Repeat answer keys include the current factual context, so a visible
+memory change invalidates an earlier reusable answer. Configured persona identity
+answers retain their existing deterministic precedence.
+
+`What do you remember?`, `Correct my last memory: ...` and
+`Forget my last memory` operate on the same notebook from either interface.
+Duplicates for the same subject are refreshed. New assertions are ordered by
+recency and remain separate from other subjects. Previous history is never
+retrospectively harvested. Model generated replies are never promoted to facts.
+Remembering an action does not authorize its execution.
+
 ### Semantic Memory — Facts
 
 Semantic memory stores persistent facts about the household, users, devices, and preferences.
 
-Shared legacy facts remain distinct from explicit notes owned by a conversation
-identity. Explicit retain, recall, correction and forgetting commands persist
-the supplied content without a model interpretation. Model responses are never
+Shared legacy facts remain distinct from conversation notes. Notes are private
+to an authenticated channel unless the operator explicitly assigns channels to
+one shared notebook. Explicit retain, recall, correction and forgetting commands
+persist the supplied content without a model interpretation. Model responses are never
 saved as facts. Existing automatic facts remain stored for inspection but are
 excluded from model memory context. Repeated interaction statistics remain a
 separate adaptive observation layer.
@@ -353,7 +402,7 @@ Examples:
 "The guest bedroom light is controlled by the switch near the door"
 ```
 
-Eligible shared facts and recent notes owned by the current conversation are
+Eligible shared facts and recent notes authorized for the current channel are
 provided as model reference context under the selected language heading:
 
 ```text
@@ -446,7 +495,11 @@ explicit_notes
     satellite_id,
     content,
     created,
-    updated
+    updated,
+    memory_scope,
+    subject,
+    source,
+    updated_by
 )
 
 homecortex_memory_migrations

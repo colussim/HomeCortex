@@ -99,6 +99,67 @@ def load_server():
 
 
 class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_natural_learning_is_shared_across_authenticated_transports(self):
+        from services.conversation_memory import ConversationMemory
+        from services.natural_memory import MemoryPolicy
+        from tests.test_memory_persistence import load_memory
+
+        settings = {"enabled": True, "shared_channels": [-1001, -1002]}
+        self.server.KIRA._d.setdefault("memory", {})["natural"] = settings
+        self.server.PERSONAS._d["family"] = {"names": ["camille"], "known_people": [{"aliases": ["Camille Test", "Camille"]}]}
+        with tempfile.TemporaryDirectory() as directory:
+            store = load_memory(Path(directory) / "memory.db")
+            store.MEMORY_POLICY = MemoryPolicy.from_config({"memory": {"natural": settings}})
+            store.init()
+            self.server.memory = store
+            self.server.CONVERSATION_MEMORY = ConversationMemory(store, max_turns=3)
+            self.server.llm.chat.return_value = {"content": "Synthetic conversational answer"}
+            try:
+                unknown = await self.post_turn("/chat", "J'aime le thé vert.")
+                self.assertTrue(unknown.json()["expect_reply"])
+                self.assertEqual(store.list_explicit_notes(-1002), [])
+                await self.post_turn("/chat", "Camille")
+                self.assertEqual(store.list_explicit_notes(-1002), ["Camille Test: J'aime le thé vert."])
+                self.server.llm.chat.reset_mock()
+                self.server.stt.transcribe.return_value = "Quelles sont mes préférences ?"
+                response = await self.client.post("/transcribe", content=b"synthetic audio", headers={"X-Token": "synthetic_two"})
+                self.assertEqual(response.status_code, 200)
+                messages = self.server.llm.chat.call_args.args[0]
+                self.assertIn("Camille Test: J'aime le thé vert.", messages[1]["content"])
+                self.assertEqual(self.server.llm.chat.call_count, 1)
+                self.assertNotIn("Synthetic conversational answer", str(messages[2:-1]))
+                self.server.speaker_backend = Mock()
+                self.server.speaker_backend.identify.return_value = ("Camille Test", 0.95)
+                self.server.KIRA._d.setdefault("speaker", {})["enabled"] = True
+                self.server.stt.transcribe.return_value = "Je préfère le café."
+                await self.client.post("/transcribe", content=b"synthetic audio", headers={"X-Token": "synthetic_two"})
+                self.assertEqual(store.list_explicit_notes(-1001)[0], "Camille Test: Je préfère le café.")
+                await self.post_turn("/chat", "Corrige mon dernier souvenir : je préfère le chocolat")
+                self.assertIn("chocolat", store.list_explicit_notes(-1002)[0])
+                await self.post_turn("/chat", "Oublie mon dernier souvenir")
+                self.assertEqual(store.list_explicit_notes(-1002), ["Camille Test: J'aime le thé vert."])
+                self.server.SATELLITES_TABLE['synthetic_outside'] = {"id": -1003, "room": "outside"}
+                await self.client.post('/chat', json={"text": "J'aime le lait."}, headers={"X-Token": "synthetic_outside"})
+                self.assertEqual(store.list_explicit_notes(-1003), [])
+                self.server.ask_home_assistant.assert_not_called()
+            finally:
+                store.close()
+
+    async def test_natural_memory_failures_are_safe_and_never_report_a_save(self):
+        from services.explicit_memory import ExplicitMemoryCapacityError
+
+        self.server.KIRA._d.setdefault("memory", {})["natural"] = {"enabled": True, "shared_channels": [-1001], "default_person": "Synthetic"}
+        for failure in (sqlite3.OperationalError("Synthetic private database detail"), ExplicitMemoryCapacityError("Synthetic full storage")):
+            self.server.memory.save_explicit_note.side_effect = failure
+            for path in ("/chat", "/transcribe"):
+                with self.assertLogs("isolated_voice_server", level="WARNING") as logs:
+                    response = await self.post_turn(path, "Je préfère le thé.")
+                self.assertEqual(response.json()["reply"], self.server.LANG._d["natural_memory"]["failed"])
+                self.assertNotIn("Synthetic", str(logs.output))
+                self.assertNotIn("préfère", str(logs.output))
+        self.server.llm.chat.assert_not_called()
+        self.server.ask_home_assistant.assert_not_called()
+
     async def test_repeated_knowledge_answers_reuse_durable_context_without_inference(self):
         from services.conversation_memory import ConversationMemory
         from tests.test_memory_persistence import load_memory

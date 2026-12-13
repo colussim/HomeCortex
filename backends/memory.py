@@ -26,6 +26,7 @@ from services.explicit_memory import (
     MAX_NOTES_PER_IDENTITY,
     ExplicitMemoryCapacityError,
 )
+from services.natural_memory import MemoryPolicy
 
 load_dotenv()
 
@@ -50,6 +51,7 @@ def _load_memory_config() -> dict:
         "db": memory["db"],
         "max_history": int(memory["max_history"]),
         "adaptive_threshold": int(memory["adaptive_threshold"]),
+        "policy": MemoryPolicy.from_config(cfg),
     }
 
 
@@ -58,6 +60,7 @@ _cfg = _load_memory_config()
 DB_PATH = _cfg["db"]
 MAX_HISTORY = _cfg["max_history"]
 ADAPTIVE_THRESHOLD = _cfg["adaptive_threshold"]
+MEMORY_POLICY = _cfg["policy"]
 
 _conn: sqlite3.Connection | None = None
 _lock = threading.RLock()
@@ -148,6 +151,11 @@ def init():
             connection.executescript((Path(__file__).parent / "migrations/0002_answer_reuse.sql").read_text(encoding="utf-8"))
             if connection.execute("SELECT 1 FROM homecortex_memory_migrations WHERE version=3").fetchone() is None:
                 connection.executescript((Path(__file__).parent / "migrations/0003_answer_continuity.sql").read_text(encoding="utf-8"))
+            if connection.execute("SELECT 1 FROM homecortex_memory_migrations WHERE version=4").fetchone() is None:
+                connection.executescript((Path(__file__).parent / "migrations/0004_shared_memory.sql").read_text(encoding="utf-8"))
+            connection.execute("UPDATE explicit_notes SET memory_scope=printf('channel:%lld',satellite_id) WHERE memory_scope IS NULL")
+            for channel in MEMORY_POLICY.channels:
+                connection.execute("UPDATE explicit_notes SET memory_scope=? WHERE satellite_id=? AND memory_scope=?", ("shared:home", channel, f"channel:{channel}"))
             connection.commit()
         except (sqlite3.Error, OSError, UnicodeError):
             connection.close()
@@ -219,54 +227,64 @@ def _explicit_content(content: str) -> str:
     return content
 
 
-def save_explicit_note(satellite_id: int, content: str) -> None:
-    identity = _explicit_identity(satellite_id)
+def _note_scope(identity: int) -> str:
+    _explicit_identity(identity)
+    return "shared:home" if identity in MEMORY_POLICY.channels else f"channel:{identity}"
+
+
+def save_explicit_note(satellite_id: int, content: str, *, subject: str = "", source: str = "explicit") -> None:
+    scope = _note_scope(satellite_id)
     content = _explicit_content(content)
+    if not isinstance(subject, str) or len(subject) > 120 or any(ord(char) < 32 for char in subject) or source not in {"explicit", "conversation"}:
+        raise ValueError("Memory provenance is invalid")
     updated = datetime.now(UTC).isoformat(timespec="microseconds")
+    capacity = 200 if satellite_id in MEMORY_POLICY.channels else MAX_NOTES_PER_IDENTITY
     with _database() as connection:
         existing = connection.execute(
-            "SELECT id FROM explicit_notes WHERE satellite_id=? AND content=?", (identity, content),
+            "SELECT id FROM explicit_notes WHERE memory_scope=? AND content=? AND subject=?", (scope, content, subject),
         ).fetchone()
         if existing:
-            connection.execute("UPDATE explicit_notes SET updated=? WHERE id=?", (updated, existing["id"]))
+            connection.execute("UPDATE explicit_notes SET updated=?,updated_by=? WHERE id=?", (updated, satellite_id, existing["id"]))
             return
-        count = connection.execute("SELECT count(*) FROM explicit_notes WHERE satellite_id=?", (identity,)).fetchone()[0]
-        if count >= MAX_NOTES_PER_IDENTITY:
-            raise ExplicitMemoryCapacityError("Explicit memory capacity reached")
+        count = connection.execute("SELECT count(*) FROM explicit_notes WHERE memory_scope=?", (scope,)).fetchone()[0]
+        if count >= capacity:
+            raise ExplicitMemoryCapacityError("Memory capacity reached")
         connection.execute(
-            "INSERT INTO explicit_notes (content, satellite_id, updated) VALUES (?, ?, ?)", (content, identity, updated),
+            "INSERT INTO explicit_notes(content,satellite_id,updated,memory_scope,subject,source,updated_by) VALUES (?,?,?,?,?,?,?)",
+            (content, satellite_id, updated, scope, subject, source, satellite_id),
         )
 
 
 def list_explicit_notes(satellite_id: int) -> list[str]:
-    identity = _explicit_identity(satellite_id)
+    scope = _note_scope(satellite_id)
+    capacity = 200 if satellite_id in MEMORY_POLICY.channels else MAX_NOTES_PER_IDENTITY
     with _database() as connection:
         rows = connection.execute(
-            "SELECT content FROM explicit_notes WHERE satellite_id=? ORDER BY updated DESC, id DESC LIMIT ?",
-            (identity, MAX_NOTES_PER_IDENTITY),
+            "SELECT content,subject FROM explicit_notes WHERE memory_scope=? ORDER BY updated DESC,id DESC LIMIT ?",
+            (scope, capacity),
         ).fetchall()
-    return [row["content"] for row in rows]
+    return [(row["subject"] + ": " if row["subject"] else "") + row["content"] for row in rows]
 
 
 def replace_explicit_note(satellite_id: int, content: str) -> bool:
-    identity = _explicit_identity(satellite_id)
+    scope = _note_scope(satellite_id)
     content = _explicit_content(content)
     with _database() as connection:
         result = connection.execute(
-            "UPDATE explicit_notes SET content=?, updated=? WHERE satellite_id=? AND id="
-            "(SELECT id FROM explicit_notes WHERE satellite_id=? ORDER BY updated DESC, id DESC LIMIT 1)",
-            (content, datetime.now(UTC).isoformat(timespec="microseconds"), identity, identity),
+            "UPDATE explicit_notes SET content=?,updated=?,updated_by=? WHERE memory_scope=? AND id="
+            "(SELECT id FROM explicit_notes WHERE memory_scope=? ORDER BY updated DESC,id DESC LIMIT 1)",
+            (content, datetime.now(UTC).isoformat(timespec="microseconds"), satellite_id, scope, scope),
         )
     return result.rowcount == 1
 
 
 def forget_explicit_note(satellite_id: int) -> bool:
-    identity = _explicit_identity(satellite_id)
+    scope = _note_scope(satellite_id)
     with _database() as connection:
         result = connection.execute(
-            "DELETE FROM explicit_notes WHERE satellite_id=? AND id="
-            "(SELECT id FROM explicit_notes WHERE satellite_id=? ORDER BY updated DESC, id DESC LIMIT 1)",
-            (identity, identity),
+            "DELETE FROM explicit_notes WHERE memory_scope=? AND id="
+            "(SELECT id FROM explicit_notes WHERE memory_scope=? ORDER BY updated DESC,id DESC LIMIT 1)",
+            (scope, scope),
         )
     return result.rowcount == 1
 
@@ -565,7 +583,7 @@ def build_factual_memory_context(satellite_id: int) -> str:
 
 
 def _build_memory_context(satellite_id: int | None, *, include_adaptive: bool) -> str:
-    """Include recent notes only for their identity and exclude unverified model facts."""
+    """Use the authorized notebook and exclude unverified model assertions."""
     lang = _get_lang()
     parts = []
 
@@ -576,11 +594,11 @@ def _build_memory_context(satellite_id: int | None, *, include_adaptive: bool) -
         ).fetchall()
     facts = [row["content"] for row in rows]
     if satellite_id is not None:
-        facts = list_explicit_notes(satellite_id)[:5] + facts
+        facts = list_explicit_notes(satellite_id)[:20 if satellite_id in MEMORY_POLICY.channels else 5] + facts
     if facts and lang and hasattr(lang, "_d"):
         header = lang._d.get("memory_facts_header", "")
         if header:
-            lines = "\n".join(f"- {f}" for f in facts[:15])
+            lines = "\n".join(f"- {f}" for f in facts[:25 if satellite_id in MEMORY_POLICY.channels else 15])
             parts.append(f"{header}\n{lines}")
 
     adaptive = build_adaptive_context() if include_adaptive else ""

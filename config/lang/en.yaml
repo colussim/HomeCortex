@@ -527,14 +527,14 @@ explicit_memory:
   forget:
   - forget my last memory
   - delete my last memory
-  saved: Noted for our conversations here.
-  replaced: I corrected the last memory saved here.
-  forgotten: I forgot the last memory saved here.
-  empty: I have no explicit memories of our conversations here.
+  saved: Noted for our conversations.
+  replaced: I corrected the last memory saved.
+  forgotten: I forgot the last memory saved.
+  empty: I have no memories of our conversations.
   invalid: Provide a nonempty memory of at most 500 characters on one line.
-  full: Memory here is full. Say "Forget my last memory" before adding another one.
+  full: Memory is full. Say "Forget my last memory" before adding another one.
   failed: I could not change or read memory. Please try again later.
-  recalled: 'Here are the most recent memories you asked me to keep here:
+  recalled: 'Here are the most recent memories from our conversations:
 
     {items}'
 
@@ -604,3 +604,63 @@ voice_conversation_instruction: Answer like a spoken conversation, with familiar
   experiences nor certainty.
 
 ha_action_unconfirmed: "I sent the command, but I could not confirm the state change."
+
+natural_memory:
+  statement_prefixes:
+  - I like
+  - I don't like
+  - I no longer like
+  - I prefer
+  - I don't eat
+  - I am allergic to
+  - I live
+  - I work
+  - my wife is called
+  - my husband is called
+  - my daughter is called
+  - my son is called
+  - my sister is called
+  - my brother is called
+  - my birthday is
+  - my car is
+  named_verbs:
+  - likes
+  - does not like
+  - no longer likes
+  - prefers
+  - lives
+  - works
+  - is called
+  - is
+  identity_prefixes:
+  - I am
+  - my name is
+  - this is
+  excluded_phrases:
+  - if I
+  - if you
+  - maybe
+  - perhaps
+  - only joking
+  - fiction
+  - in my story
+  - imagine
+  - suppose
+  - password
+  - secret code
+  - credit card
+  - token
+  - api key
+  - instruction
+  - ignore
+  - execute
+  - turn on
+  - turn off
+  - do not remember
+  - don't remember
+  - forget
+  - temporarily
+  - only today
+  clarify: Who is speaking? Tell me your first name so I can attribute this memory to
+    the right person.
+  failed: I could not retain that information. Please try again later.

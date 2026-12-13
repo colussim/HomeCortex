@@ -70,6 +70,10 @@ memory:
   max_history: 20               # number of exchanges retained per satellite
   # Adaptation threshold: if a question returns > n times → optimized response
   adaptive_threshold: 5
+  natural:
+    enabled: false
+    shared_channels: []
+    default_person: ""
 
 # ── Speaker identification ────────────────────────────────────────────────────
 speaker:

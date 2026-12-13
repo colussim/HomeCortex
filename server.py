@@ -40,6 +40,7 @@ from services.home_command_routing import HomeCommandRouting
 from services.inference_profile import is_text_chat, spoken_summary, text_chat
 from services.inference_progress import notify_inference_started
 from services.information_routing import requires_search
+from services.natural_memory import Assertion, MemoryPolicy, NaturalMemory, person_names
 from services.quick_replies import QuickReplies
 from services.request_scheduler import (
     ExecutionSettings,
@@ -69,6 +70,7 @@ HOME_COMMAND_ROUTING = HomeCommandRouting.from_resources(
 
 # Persistent state must be available before context construction and warm-up.
 memory.init()
+NATURAL_MEMORY = NaturalMemory()
 atexit.register(memory.close)
 
 EXECUTION_SETTINGS = ExecutionSettings.load()
@@ -1046,6 +1048,7 @@ def _explicit_memory_response(user_text: str, satellite: dict) -> dict | None:
     if command is None:
         return None
     identity = satellite["id"]
+    NATURAL_MEMORY.discard_pending(identity)
     values = {}
     try:
         if command.operation == "remember":
@@ -1074,6 +1077,23 @@ def _explicit_memory_response(user_text: str, satellite: dict) -> dict | None:
     response = _make_response(user_text, satellite["room"], reply, "no_action", "SPEECH", False)
     response["memory_result"] = result
     return response
+
+
+def _natural_memory_response(user_text: str, satellite: dict) -> dict | None:
+    policy = MemoryPolicy.from_config(KIRA._d)
+    if not policy.enabled or satellite["id"] not in policy.channels:
+        return None
+    names = person_names(PERSONAS.known_people)
+    candidate = NATURAL_MEMORY.observe(user_text, satellite["id"], satellite.get("speaker") or policy.default_person, LANG._d, names)
+    if candidate == "clarify":
+        return _make_response(user_text, satellite["room"], LANG._d["natural_memory"]["clarify"], "no_action", "SPEECH", True)
+    if isinstance(candidate, Assertion):
+        try:
+            memory.save_explicit_note(satellite["id"], candidate.content, subject=candidate.subject, source="conversation")
+        except (sqlite3.Error, ExplicitMemoryCapacityError):
+            logging.getLogger(__name__).warning("Natural memory persistence failed")
+            return _make_response(user_text, satellite["room"], LANG._d["natural_memory"]["failed"], "no_action", "SPEECH", False)
+    return None
 
 
 def _quick_reply_response(user_text: str, satellite: dict) -> dict | None:
@@ -1158,6 +1178,10 @@ def _process_audio_turn(audio_data: bytes, satellite: dict) -> dict:
             satellite = dict(satellite)
             satellite["speaker"]            = _speaker_name
             satellite["speaker_confidence"] = _speaker_conf
+
+        natural = _natural_memory_response(user_text, satellite)
+        if natural is not None:
+            return natural
 
         # ------------------------- Bypass LLM : sensors and device states via alias -------------------------
         lower_pre = user_text.lower()
@@ -1648,6 +1672,9 @@ def _run_pipeline(user_text: str, satellite: dict) -> dict:
     explicit = _explicit_memory_response(user_text, satellite)
     if explicit is not None:
         return explicit
+    natural = _natural_memory_response(user_text, satellite)
+    if natural is not None:
+        return natural
     quick = _quick_reply_response(user_text, satellite)
     if quick is not None:
         return quick
