@@ -346,6 +346,7 @@ memory:
     enabled: true
     shared_channels: []
     default_person: ""
+    semantic: true
 ```
 
 Replace the empty list with the actual registered channel identities before
@@ -357,13 +358,32 @@ disabled and existing channels private. Restart the core after changing members.
 Configure `family.known_people` aliases even when household identity facts already
 appear in prompts. Prompt text does not enroll a person for memory attribution.
 
-The English and French resource rules recognize direct statements such as
-`I prefer green tea` and `Camille prefers green tea`, using configured household
-aliases for attribution. No special remember command or additional model call
-is needed. Only the first sentence of a supported assertion is retained verbatim.
-Questions, quoted statements and recognized hypothetical, action, secret and
-forgetting phrases are skipped. This conservative matcher is not a general
-semantic extractor or a guarantee that all sensitive phrases will be recognized.
+With `semantic: true`, the local Ollama model selects useful information from
+ordinary new conversation turns. It can connect a statement about a newly adopted
+dog with a later answer naming that dog, resolve references and preserve a
+correction. No remember command or preference prefix is required. The selected
+quotes remain verbatim user evidence, not a generated factual summary.
+
+This mode analyzes the current turn and up to two previous conversation pairs
+observed since activation. It does not harvest earlier stored histories. Each
+turn is bounded to 1500 characters and one memory can retain up to three user
+quotes with 350 quoted characters in total. An earlier assistant question may
+be preserved as explicitly labelled context for a short answer. Assistant
+statements and tool results cannot serve as factual evidence. Recorded timestamps
+anchor relative dates in stored quotes.
+
+The analyzer uses the existing local Ollama model with no tools, deterministic
+generation, a 384 token limit and a 12 second provider timeout. It does not download
+another model or send conversations to an additional provider. It currently
+requires a loopback Ollama endpoint. The extra inference adds latency on eligible
+turns. Social replies, direct home commands and recognized pure questions bypass
+it. An extraction failure leaves normal conversation available and does not
+claim persistence. Grounding checks reject invented quotes and unsupported owners.
+Semantic selection remains probabilistic and is not a guarantee of perfect recall.
+
+With `semantic: false`, the existing English and French statement rules remain
+available with their previous bounded behavior. Natural learning is disabled in
+the shipped public configuration until the operator explicitly enables it.
 
 A recognized speaker provides personal attribution. Otherwise Kira asks which
 known household member is speaking. The answer is resolved on that channel for
@@ -385,7 +405,10 @@ answers retain their existing deterministic precedence.
 Duplicates for the same subject are refreshed. New assertions are ordered by
 recency and remain separate from other subjects. Previous history is never
 retrospectively harvested. Model generated replies are never promoted to facts.
-Remembering an action does not authorize its execution.
+Remembering an action does not authorize its execution. Corrections, forgetting
+and history clearing invalidate pending analysis so it cannot recreate a removed
+record after that operation. Fictitious scenarios, recognized secrets and opted
+out statements are excluded from selection.
 
 ### Semantic Memory — Facts
 

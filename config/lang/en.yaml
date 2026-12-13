@@ -664,3 +664,36 @@ natural_memory:
   clarify: Who is speaking? Tell me your first name so I can attribute this memory to
     the right person.
   failed: I could not retain that information. Please try again later.
+  contextual_note: '{question} Answer: {quotes}'
+
+semantic_memory:
+  question_prefixes:
+  - why
+  - how
+  - who
+  - what
+  - which
+  - when
+  - where
+  - is
+  - are
+  - can
+  - could
+  - do
+  - does
+  - did
+  personal_markers:
+  - I
+  - my
+  - me
+  - we
+  - our
+  excluded_contexts:
+  - in my novel
+  - in a novel
+  - in my dream
+  - in a dream
+  - in my game
+  - in a fiction
+  - let us imagine
+  - let us pretend

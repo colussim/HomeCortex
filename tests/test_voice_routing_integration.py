@@ -99,6 +99,84 @@ def load_server():
 
 
 class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_semantic_memory_understands_new_context_and_shares_quoted_evidence(self):
+        from services.conversation_memory import ConversationMemory
+        from services.natural_memory import MemoryPolicy
+        from tests.test_memory_persistence import load_memory
+
+        settings={"enabled":True,"semantic":True,"shared_channels":[-1001,-1002]}
+        self.server.KIRA._d.setdefault('memory',{})['natural']=settings
+        self.server.PERSONAS._d['family']={'known_people':[{'aliases':['Camille']}], 'names':['camille']}
+        with tempfile.TemporaryDirectory() as directory:
+            store=load_memory(Path(directory)/'memory.db')
+            store.MEMORY_POLICY=MemoryPolicy.from_config({'memory':{'natural':settings}})
+            store.init()
+            self.server.memory=store
+            self.server.CONVERSATION_MEMORY=ConversationMemory(store,max_turns=3)
+            self.server.llm.chat.return_value={'content':'Comment se nomme le chien ?'}
+            self.server.llm.extract_memory.return_value={'content':json.dumps({'owner':'speaker','evidence':[{'turn':0,'quote':'Mon frère a adopté un chien.'}]})}
+            try:
+                response=await self.post_turn('/chat','Mon frère a adopté un chien.')
+                self.assertTrue(response.json()['expect_reply'])
+                self.assertEqual(store.list_explicit_notes(-1002),[])
+                await self.post_turn('/chat','Camille')
+                self.assertEqual(store.list_explicit_notes(-1002),['Camille: Mon frère a adopté un chien.'])
+                self.server.llm.extract_memory.return_value={'content':json.dumps({'owner':'speaker','evidence':[{'turn':0,'quote':'Mon frère a adopté un chien.'},{'turn':4,'quote':"Il s'appelle Nox."}],'question':3})}
+                await self.post_turn('/chat',"Il s'appelle Nox.")
+                notes=store.list_explicit_notes(-1002)
+                self.assertIn('Nox',notes[0])
+                self.assertNotIn('user_quotes',notes[0])
+                self.assertIn('context_question',store.build_memory_context(-1002))
+                self.assertIn('recorded_at',store.build_memory_context(-1002))
+                self.server.stt.transcribe.return_value="Comment s'appelle le chien ?"
+                self.server.llm.chat.return_value={'content':'Nox.'}
+                response=await self.client.post('/transcribe',content=b'synthetic audio',headers={'X-Token':'synthetic_two'})
+                self.assertEqual(response.json()['reply'],'Nox.')
+                messages=self.server.llm.chat.call_args.args[0]
+                self.assertIn('Nox',messages[1]['content'])
+                self.assertNotIn('Mon frère a adopté',str(messages[2:-1]))
+                await self.post_turn('/chat','Oublie mon dernier souvenir')
+                self.assertEqual(len(store.list_explicit_notes(-1002)),1)
+                self.server.llm.extract_memory.return_value={'content':'{"evidence":[]}'}
+                self.server.stt.transcribe.return_value='Information nouvelle sans souvenir.'
+                await self.client.post('/transcribe',content=b'synthetic audio',headers={'X-Token':'synthetic_two'})
+                extracted=json.loads(self.server.llm.extract_memory.call_args.args[0][1]['content'])
+                self.assertEqual(len(extracted['turns']),1)
+                self.server.ask_home_assistant.assert_not_called()
+            finally:store.close()
+
+    async def test_history_clear_also_clears_pending_semantic_context(self):
+        self.server.KIRA._d.setdefault('memory',{})['natural']={'enabled':True,'semantic':True,'shared_channels':[-1001]}
+        self.server.SEMANTIC_MEMORY.record(-1001,'Previous input','A question ?',0)
+        self.server.NATURAL_MEMORY.defer(-1001,'Pending user evidence')
+        response=await self.client.delete('/memory/-1001',headers={'X-Token':'synthetic_admin'})
+        self.assertEqual(response.status_code,200)
+        self.server.memory.clear_history.assert_called_once_with(-1001)
+        request=self.server.SEMANTIC_MEMORY.prepare(-1001,'New information','',{},self.server.LANG._d)
+        self.assertEqual(len(request.turns),1)
+        self.assertNotIn(-1001,self.server.NATURAL_MEMORY._pending)
+
+    async def test_semantic_extraction_failures_and_skipped_turns_keep_conversation_available(self):
+        self.server.KIRA._d.setdefault('memory',{})['natural']={'enabled':True,'semantic':True,'shared_channels':[-1001],'default_person':'Synthetic'}
+        self.server.llm.chat.return_value={'content':'Synthetic conversational reply'}
+        for path in ('/chat','/transcribe'):
+            for error in (RuntimeError('Synthetic private data'), ValueError('invalid shape')):
+                self.server.llm.extract_memory.side_effect=error
+                with self.assertLogs('isolated_voice_server',level='WARNING') as logs:
+                    result=await self.post_turn(path,"En rentrant, j'ai découvert une nouvelle adresse.")
+                self.assertEqual(result.status_code,200)
+                self.assertNotIn('private data',str(logs.output))
+            self.server.llm.extract_memory.side_effect=None
+            self.server.llm.extract_memory.return_value={'content':'invalid JSON'}
+            with self.assertLogs('isolated_voice_server',level='WARNING'):
+                self.assertEqual((await self.post_turn(path,'Une autre nouvelle information.')).status_code,200)
+            self.server.llm.extract_memory.reset_mock()
+            await self.post_turn(path,'Quelle heure est-il ?')
+            await self.post_turn(path,'Pourquoi le ciel est bleu ?')
+            await self.post_turn(path,'Allume lampe italienne')
+            self.server.llm.extract_memory.assert_not_called()
+        self.server.memory.save_explicit_note.assert_not_called()
+
     async def test_natural_learning_is_shared_across_authenticated_transports(self):
         from services.conversation_memory import ConversationMemory
         from services.natural_memory import MemoryPolicy

@@ -53,6 +53,34 @@ def load_backend(config=None):
 
 
 class ResidencyTests(unittest.TestCase):
+    def test_memory_extraction_uses_bounded_local_json_inference_without_tools(self):
+        module, sdk = load_backend()
+        sdk.Client.return_value.chat.return_value = types.SimpleNamespace(message=types.SimpleNamespace(content='{"evidence":[]}',tool_calls=None))
+        with patch.dict(os.environ, {"OLLAMA_HOST":"127.0.0.1:11434"}):
+            result=module.extract_memory([{"role":"user","content":"Synthetic current input"}])
+        self.assertEqual(result["content"],'{"evidence":[]}')
+        sdk.Client.assert_called_once_with(host="http://127.0.0.1:11434",timeout=12,trust_env=False)
+        sdk.Client.return_value._client.close.assert_called_once()
+        with self.assertRaises(ValueError):module.extract_memory([{"content":"x"*20001}])
+        options=sdk.Client.return_value.chat.call_args.kwargs
+        self.assertEqual(options["format"],"json")
+        self.assertFalse(options["think"])
+        self.assertIsNone(options["tools"])
+        self.assertEqual(options["options"]["num_predict"],384)
+        self.assertEqual(options["keep_alive"],-1)
+        sdk.Client.return_value.chat.return_value.message.tool_calls=[{"function":"forbidden"}]
+        with patch.dict(os.environ,{"OLLAMA_HOST":"http://localhost:11434"}),self.assertRaises(ValueError):module.extract_memory([])
+        for host in ("https://remote.invalid", "http://127.0.0.1:11434/path", "http://user:pass@localhost", "file://localhost", "http://localhost?token=not-a-secret", "http://localhost#fragment"):
+            with patch.dict(os.environ,{"OLLAMA_HOST":host}),self.assertRaises(ValueError):module.extract_memory([])
+        sdk.Client.return_value.chat.side_effect=OSError("Synthetic provider failure")
+        sdk.Client.return_value._client.close.reset_mock()
+        with patch.dict(os.environ,{"OLLAMA_HOST":"localhost:11434"}),self.assertRaises(OSError):module.extract_memory([])
+        sdk.Client.return_value._client.close.assert_called_once()
+        module._backend_instance=Mock()
+        with self.assertRaises(TypeError):module.extract_memory([])
+        module.LLM_BACKEND="openai"
+        with self.assertRaises(ValueError):module.extract_memory([])
+
     def test_spoken_summary_override_preserves_general_voice_text_and_warmup(self):
         for summary in (None, False, True):
             config = copy.deepcopy(CONFIG)

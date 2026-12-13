@@ -48,6 +48,7 @@ from services.request_scheduler import (
     RequestScheduler,
     SerialWorker,
 )
+from services.semantic_memory import SelectedMemory, SemanticMemory, select_evidence
 from services.spoken_response import spoken_text
 from services.stage_timing import observation, record_model, timed
 from transport.inference_response import inference_response
@@ -71,6 +72,7 @@ HOME_COMMAND_ROUTING = HomeCommandRouting.from_resources(
 # Persistent state must be available before context construction and warm-up.
 memory.init()
 NATURAL_MEMORY = NaturalMemory()
+SEMANTIC_MEMORY = SemanticMemory()
 atexit.register(memory.close)
 
 EXECUTION_SETTINGS = ExecutionSettings.load()
@@ -1048,17 +1050,20 @@ def _explicit_memory_response(user_text: str, satellite: dict) -> dict | None:
     if command is None:
         return None
     identity = satellite["id"]
-    NATURAL_MEMORY.discard_pending(identity)
+    policy = MemoryPolicy.from_config(KIRA._d)
+    members = policy.channels if identity in policy.channels else (identity,)
+    for member in members:
+        NATURAL_MEMORY.discard_pending(member)
     values = {}
     try:
         if command.operation == "remember":
-            memory.save_explicit_note(identity, command.content)
+            SEMANTIC_MEMORY.invalidate(members, lambda: memory.save_explicit_note(identity, command.content))
             result = "saved"
         elif command.operation == "replace":
-            changed = memory.replace_explicit_note(identity, command.content)
+            changed = SEMANTIC_MEMORY.invalidate(members, lambda: memory.replace_explicit_note(identity, command.content))
             result = "replaced" if changed else "empty"
         elif command.operation == "forget":
-            changed = memory.forget_explicit_note(identity)
+            changed = SEMANTIC_MEMORY.invalidate(members, lambda: memory.forget_explicit_note(identity))
             result = "forgotten" if changed else "empty"
         elif command.operation == "recall":
             notes = memory.list_explicit_notes(identity)
@@ -1081,19 +1086,51 @@ def _explicit_memory_response(user_text: str, satellite: dict) -> dict | None:
 
 def _natural_memory_response(user_text: str, satellite: dict) -> dict | None:
     policy = MemoryPolicy.from_config(KIRA._d)
-    if not policy.enabled or satellite["id"] not in policy.channels:
+    identity = satellite["id"]
+    if not policy.enabled or identity not in policy.channels:
         return None
+    version = SEMANTIC_MEMORY.version()
     names = person_names(PERSONAS.known_people)
-    candidate = NATURAL_MEMORY.observe(user_text, satellite["id"], satellite.get("speaker") or policy.default_person, LANG._d, names)
+    subject = satellite.get("speaker") or policy.default_person
+    candidate = NATURAL_MEMORY.observe(user_text, identity, subject, LANG._d, names, capture=not policy.semantic)
+    if candidate is None and policy.semantic:
+        if QuickReplies(LANG._d, PERSONAS.assistant_variants).match(user_text) or HOME_COMMAND_ROUTING.is_command(user_text):
+            return None
+        request = SEMANTIC_MEMORY.prepare(identity, user_text, NATURAL_MEMORY.subject(identity, subject), names, LANG._d)
+        if request is not None:
+            try:
+                notify_inference_started()
+                extracted = LOCAL_LLM_WORKER.call(llm.extract_memory, request.messages())
+                record_model(extracted.get("raw", {}))
+                candidate = select_evidence(extracted.get("content", ""), request)
+            except (OSError, RuntimeError, ValueError, TypeError, KeyError, HTTPError, ResponseError) as error:
+                logging.getLogger(__name__).warning("Conversational memory extraction failed", extra={"error_type": type(error).__name__})
+                return None
+        if isinstance(candidate, SelectedMemory) and candidate.needs_person:
+            pending_content = candidate.content
+            if not SEMANTIC_MEMORY.commit(version, lambda: NATURAL_MEMORY.defer(identity, pending_content)):
+                return None
+            candidate = "clarify"
     if candidate == "clarify":
         return _make_response(user_text, satellite["room"], LANG._d["natural_memory"]["clarify"], "no_action", "SPEECH", True)
     if isinstance(candidate, Assertion):
         try:
-            memory.save_explicit_note(satellite["id"], candidate.content, subject=candidate.subject, source="conversation")
+            SEMANTIC_MEMORY.commit(version, lambda: memory.save_explicit_note(identity, candidate.content, subject=candidate.subject, source="conversation"))
         except (sqlite3.Error, ExplicitMemoryCapacityError):
             logging.getLogger(__name__).warning("Natural memory persistence failed")
             return _make_response(user_text, satellite["room"], LANG._d["natural_memory"]["failed"], "no_action", "SPEECH", False)
     return None
+
+
+def _clear_conversation(identity: int) -> None:
+    SEMANTIC_MEMORY.invalidate((identity,), lambda: CONVERSATION_MEMORY.clear(identity))
+    NATURAL_MEMORY.discard_pending(identity)
+
+
+def _record_learning_turn(satellite: dict, response: dict, version: int) -> None:
+    policy = MemoryPolicy.from_config(KIRA._d)
+    if policy.semantic and satellite["id"] in policy.channels and response.get("status") == "success" and response.get("ha_ack") == "no_action" and "memory_result" not in response:
+        SEMANTIC_MEMORY.record(satellite["id"], response.get("heard", ""), response.get("reply", ""), version)
 
 
 def _quick_reply_response(user_text: str, satellite: dict) -> dict | None:
@@ -1119,7 +1156,9 @@ def _quick_reply_response(user_text: str, satellite: dict) -> dict | None:
 
 
 def _process_audio(audio_data: bytes, satellite: dict) -> dict:
+    version = SEMANTIC_MEMORY.version()
     response = _process_audio_turn(audio_data, satellite)
+    _record_learning_turn(satellite, response, version)
     if response.get("status") == "success" and not KIRA.voice_followup_enabled:
         response["end_conversation"] = True
     return response
@@ -1392,7 +1431,7 @@ async def clear_memory(satellite_id: int, request: Request):
     """Clears the history of a satellite (admin)."""
     if not API_TOKEN or request.headers.get("X-Token") != API_TOKEN:
         raise HTTPException(status_code=403)
-    await _dispatch(satellite_id, CONVERSATION_MEMORY.clear, satellite_id)
+    await _dispatch(satellite_id, _clear_conversation, satellite_id)
     return {"status": "cleared", "satellite_id": satellite_id}
 
 @app.get("/debug-auth")
@@ -1657,6 +1696,13 @@ async def chat_text(request: Request):
 
 
 def _run_pipeline(user_text: str, satellite: dict) -> dict:
+    version = SEMANTIC_MEMORY.version()
+    response = _run_pipeline_turn(user_text, satellite)
+    _record_learning_turn(satellite, response, version)
+    return response
+
+
+def _run_pipeline_turn(user_text: str, satellite: dict) -> dict:
     """
     Common pipeline for /transcribe and /chat.
     Called after STT in /transcribe, directly in /chat.

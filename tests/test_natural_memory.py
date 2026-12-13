@@ -146,6 +146,20 @@ class NaturalMemoryTests(unittest.TestCase):
             other.observe("Camille", 1, "", self.resources["fr"], self.names)
         )
 
+    def test_semantic_attribution_reuses_names_without_prefix_capture(self):
+        resources=self.resources['fr']
+        self.assertIsNone(self.observer.observe('Je suis Camille',1,'',resources,self.names,capture=False))
+        self.assertEqual(self.observer.subject(1),'Camille Test')
+        self.assertEqual(self.observer.subject(1,'Recognized'),'Recognized')
+        self.assertIsNone(self.observer.observe("J'aime le thé.",1,'',resources,self.names,capture=False))
+        self.assertTrue(self.observer.defer(2,'Selected user evidence'))
+        self.assertEqual(self.observer.observe('Alex',2,'',resources,self.names,capture=False),Assertion('Selected user evidence','Alex Test'))
+        self.assertEqual(self.observer.subject(99),'')
+        with patch('services.natural_memory.time.monotonic',return_value=10**12):self.assertEqual(self.observer.subject(1),'')
+        for identity in range(64):self.observer.defer(identity,'Evidence')
+        self.assertFalse(self.observer.defer(100,'Overflow'))
+        self.assertTrue(self.observer.defer(1,'Revised evidence'))
+
     def test_state_is_bounded_even_across_many_authenticated_channels(self):
         for identity in range(65):
             self.observe("J'aime le thé.", subject="", identity=identity)
@@ -186,6 +200,11 @@ class NaturalMemoryTests(unittest.TestCase):
 
 
 class MemoryPolicyTests(unittest.TestCase):
+    def test_semantic_mode_requires_an_enabled_explicit_policy(self):
+        self.assertTrue(MemoryPolicy.from_config({'memory':{'natural':{'enabled':True,'shared_channels':[1],'semantic':True}}}).semantic)
+        for settings in ({'semantic':True},{'semantic':'true'},{'semantic':1}):
+            with self.assertRaises(ValueError):MemoryPolicy.from_config({'memory':{'natural':settings}})
+
     def test_default_is_private_and_sharing_requires_explicit_members(self):
         self.assertEqual(MemoryPolicy.from_config({}), MemoryPolicy())
         self.assertEqual(

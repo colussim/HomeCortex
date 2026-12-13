@@ -17,6 +17,7 @@ class MemoryPolicy:
     channels: tuple[int, ...] = ()
     enabled: bool = False
     default_person: str = ""
+    semantic: bool = False
 
     @classmethod
     def from_config(cls, data: Mapping) -> MemoryPolicy:
@@ -29,6 +30,7 @@ class MemoryPolicy:
         channels = natural.get("shared_channels", [])
         enabled = natural.get("enabled", False)
         person = natural.get("default_person", "")
+        semantic = natural.get("semantic", False)
         if (
             not isinstance(channels, list)
             or len(channels) > 16
@@ -48,9 +50,11 @@ class MemoryPolicy:
             or any(ord(char) < 32 for char in person)
         ):
             raise ValueError("Natural memory settings are invalid")
+        if type(semantic) is not bool or (semantic and not enabled):
+            raise ValueError("Semantic memory requires enabled natural learning")
         if enabled and not channels:
             raise ValueError("Natural memory requires explicit shared channels")
-        return cls(tuple(channels), enabled, person.strip())
+        return cls(tuple(channels), enabled, person.strip(), semantic)
 
 
 def person_names(people: Sequence[Mapping]) -> dict[str, str]:
@@ -94,6 +98,18 @@ class NaturalMemory:
         with self._lock:
             self._pending.pop(identity, None)
 
+    def subject(self, identity: int, fallback: str = "") -> str:
+        with self._lock:
+            recent = self._subjects.get(identity)
+            return fallback or (recent[1] if recent and time.monotonic() - recent[0] < 900 else "")
+
+    def defer(self, identity: int, content: str) -> bool:
+        with self._lock:
+            if identity in self._pending or len(self._pending) < 64:
+                self._pending[identity] = (time.monotonic(), content)
+                return True
+            return False
+
     def observe(
         self,
         text: str,
@@ -101,6 +117,8 @@ class NaturalMemory:
         subject: str,
         resources: Mapping,
         names: Mapping[str, str],
+        *,
+        capture: bool = True,
     ) -> Assertion | str | None:
         if not 0 < len(text) <= 1000 or any(ord(char) < 32 for char in text):
             return None
@@ -146,6 +164,8 @@ class NaturalMemory:
             recent = self._subjects.get(identity)
         if identified:
             return Assertion(pending[1], identified) if pending else None
+        if not capture:
+            return None
         if any(value in plain for value in rules["excluded_phrases"]):
             return None
         candidate = re.split(r"(?<=[.!?])\s+", text.strip(), maxsplit=1)[0]

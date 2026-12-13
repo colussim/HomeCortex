@@ -27,6 +27,7 @@ from services.explicit_memory import (
     ExplicitMemoryCapacityError,
 )
 from services.natural_memory import MemoryPolicy
+from services.semantic_memory import render_evidence
 
 load_dotenv()
 
@@ -255,15 +256,15 @@ def save_explicit_note(satellite_id: int, content: str, *, subject: str = "", so
         )
 
 
-def list_explicit_notes(satellite_id: int) -> list[str]:
+def list_explicit_notes(satellite_id: int, *, render: bool = True) -> list[str]:
     scope = _note_scope(satellite_id)
     capacity = 200 if satellite_id in MEMORY_POLICY.channels else MAX_NOTES_PER_IDENTITY
     with _database() as connection:
         rows = connection.execute(
-            "SELECT content,subject FROM explicit_notes WHERE memory_scope=? ORDER BY updated DESC,id DESC LIMIT ?",
+            "SELECT content,subject,updated FROM explicit_notes WHERE memory_scope=? ORDER BY updated DESC,id DESC LIMIT ?",
             (scope, capacity),
         ).fetchall()
-    return [(row["subject"] + ": " if row["subject"] else "") + row["content"] for row in rows]
+    return [("[recorded_at=" + row["updated"] + "] " if not render else "") + (row["subject"] + ": " if row["subject"] else "") + (render_evidence(row["content"], getattr(_get_lang(), "_d", {})) if render else row["content"]) for row in rows]
 
 
 def replace_explicit_note(satellite_id: int, content: str) -> bool:
@@ -594,7 +595,7 @@ def _build_memory_context(satellite_id: int | None, *, include_adaptive: bool) -
         ).fetchall()
     facts = [row["content"] for row in rows]
     if satellite_id is not None:
-        facts = list_explicit_notes(satellite_id)[:20 if satellite_id in MEMORY_POLICY.channels else 5] + facts
+        facts = list_explicit_notes(satellite_id, render=False)[:20 if satellite_id in MEMORY_POLICY.channels else 5] + facts
     if facts and lang and hasattr(lang, "_d"):
         header = lang._d.get("memory_facts_header", "")
         if header:

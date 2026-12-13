@@ -806,3 +806,37 @@ natural_memory:
   clarify: De qui s'agit-il ? Dis-moi ton prénom pour que je rattache ce souvenir à
     la bonne personne.
   failed: Je n'ai pas pu conserver cette information. Réessaie plus tard.
+  contextual_note: '{question} Réponse : {quotes}'
+
+semantic_memory:
+  question_prefixes:
+  - pourquoi
+  - comment
+  - qui
+  - quel
+  - quelle
+  - quels
+  - quelles
+  - quand
+  - où
+  - est-ce que
+  - qu'est-ce que
+  personal_markers:
+  - je
+  - j
+  - moi
+  - mon
+  - ma
+  - mes
+  - nous
+  - notre
+  - nos
+  excluded_contexts:
+  - dans mon roman
+  - dans un roman
+  - dans mon rêve
+  - dans un rêve
+  - dans mon jeu
+  - dans une fiction
+  - imaginons
+  - faisons semblant

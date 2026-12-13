@@ -29,8 +29,10 @@ Generation parameters in config/kira.yaml (defaults below) :
   LLM_CTX=4096             # context window
 """
 
+import json
 import os
 from typing import NotRequired, TypedDict
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
@@ -147,6 +149,17 @@ def chat(messages: list[dict], tools: list[dict] | None = None) -> dict:
     return _load_backend().chat(messages, tools)
 
 
+def extract_memory(messages: list[dict]) -> dict:
+    if len(json.dumps(messages)) > 20000:
+        raise ValueError("Memory extraction input exceeds its bound")
+    if LLM_BACKEND != "ollama":
+        raise ValueError("Semantic memory requires the qualified local Ollama backend")
+    backend = _load_backend()
+    if not isinstance(backend, _OllamaBackend):
+        raise TypeError("Semantic memory backend ownership is invalid")
+    return backend.extract_memory(messages)
+
+
 def backend_name() -> str:
     return LLM_BACKEND
 
@@ -237,6 +250,25 @@ class _OllamaBackend:
             "tool_calls": tool_calls,
             "raw": resp,
         }
+
+    def extract_memory(self, messages: list[dict]) -> dict:
+        host = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")
+        endpoint = urlsplit(host if "://" in host else "http://" + host)
+        if endpoint.scheme not in {"http", "https"} or endpoint.hostname not in {"localhost", "127.0.0.1", "::1"} or endpoint.username is not None or endpoint.password is not None or endpoint.query or endpoint.fragment or endpoint.path not in {"", "/"}:
+            raise ValueError("Semantic memory requires a local Ollama endpoint")
+        client = self._ollama.Client(host=endpoint.geturl(), timeout=12, trust_env=False)
+        try:
+            response = client.chat(
+                model=LLM_MODEL, messages=messages, tools=None, format="json",
+                stream=False, keep_alive=LLM_KEEP_ALIVE, think=False,
+                options={"num_ctx": LLM_CTX, "num_predict": 384, "temperature": 0},
+            )
+        finally:
+            # The pinned SDK exposes its owned transport through this attribute.
+            client._client.close()
+        if response.message.tool_calls:
+            raise ValueError("Memory extraction cannot return tool calls")
+        return {"content": response.message.content, "raw": response}
 
     def chat_with_tool_result(
         self, messages: list[dict], tool_name: str, tool_result: str
