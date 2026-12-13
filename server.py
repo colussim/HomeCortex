@@ -35,7 +35,7 @@ from services.diagnostics import report_failure
 from services.explicit_memory import ExplicitMemoryCapacityError, MemoryCommands
 from services.home_assistant_tls import request_options as ha_request_options
 from services.home_command_routing import HomeCommandRouting
-from services.inference_profile import text_chat
+from services.inference_profile import is_text_chat, spoken_summary, text_chat
 from services.inference_progress import notify_inference_started
 from services.information_routing import requires_search
 from services.quick_replies import QuickReplies
@@ -45,6 +45,7 @@ from services.request_scheduler import (
     RequestScheduler,
     SerialWorker,
 )
+from services.spoken_response import spoken_text
 from services.stage_timing import observation, record_model, timed
 from transport.inference_response import inference_response
 
@@ -888,12 +889,14 @@ def _search_tool_reply(result: dict, question: str) -> str:
     reply = result.get("answer", "")
     sources = result.get("sources", [])
     if not reply:
-        followup = _chat_llm([
-            {"role": "system", "content": LANG._d["search_reformulation"]},
-            {"role": "user", "content": json.dumps(
-                {"question": question, "evidence": result["sources"]}, ensure_ascii=False,
-            )},
-        ])
+        prompt_key = "search_reformulation" if is_text_chat() else "search_spoken_reformulation"
+        with spoken_summary(enabled=not is_text_chat()):
+            followup = _chat_llm([
+                {"role": "system", "content": LANG._d.get(prompt_key, LANG._d["search_reformulation"])},
+                {"role": "user", "content": json.dumps(
+                    {"question": question, "evidence": result["sources"]}, ensure_ascii=False,
+                )},
+            ])
         reply = followup.get("content", "").strip()
     if not reply:
         if not sources:
@@ -1057,6 +1060,8 @@ def _quick_reply_response(user_text: str, satellite: dict) -> dict | None:
     memory.save_exchange(identity, user_text, reply)
     response = _make_response(user_text, satellite["room"], reply, "no_action", "SPEECH", False)
     response["end_conversation"] = kind == "thanks"
+    if kind == "identity" and LANG.language == "fr" and reply == quick.replies[kind]:
+        response["local_reply"] = "introduction"
     return response
 
 
@@ -1383,7 +1388,7 @@ async def synthesize_speech(request: Request):
         raise HTTPException(status_code=403, detail="Invalid satellite token")
 
     body = await request.body()
-    text = body.decode("utf-8").strip()
+    text = spoken_text(body.decode("utf-8").strip(), LANG._d)
 
     if not text:
         raise HTTPException(status_code=400, detail="Empty text")

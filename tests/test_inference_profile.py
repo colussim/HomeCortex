@@ -5,11 +5,31 @@
 import asyncio
 import unittest
 
-from services.inference_profile import is_text_chat, text_chat
+from services.inference_profile import (
+    is_spoken_summary,
+    is_text_chat,
+    spoken_summary,
+    text_chat,
+)
 from services.request_scheduler import ExecutionSettings, RequestScheduler, SerialWorker
 
 
 class InferenceProfileTests(unittest.IsolatedAsyncioTestCase):
+    async def test_summary_scope_is_copied_to_workers_and_resets_after_failure(self):
+        worker = SerialWorker("synthetic-summary")
+        try:
+            self.assertFalse(is_spoken_summary())
+            with spoken_summary():
+                self.assertTrue(await asyncio.to_thread(worker.call, is_spoken_summary))
+                with spoken_summary(False):
+                    self.assertFalse(is_spoken_summary())
+                with self.assertRaises(RuntimeError), spoken_summary():
+                    raise RuntimeError("Synthetic failure")
+                self.assertTrue(is_spoken_summary())
+            self.assertFalse(await asyncio.to_thread(worker.call, is_spoken_summary))
+        finally:
+            worker.close()
+
     async def test_nested_scope_resets_after_provider_failure(self):
         self.assertFalse(is_text_chat())
         with text_chat():

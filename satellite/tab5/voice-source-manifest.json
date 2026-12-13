@@ -1,0 +1,37 @@
+{
+  "baseline_version": "0.3.1",
+  "candidate_version": "0.3.2",
+  "patch_sha256": "3486d63ee5066c00ae83d27eab35079fac0071bc4075f789970366abd4054ca5",
+  "files": [
+    {
+      "path": "firmware/CMakeLists.txt",
+      "before_sha256": "99f990e9518bbdc75d7da2a92828e492ca8c5a5e41e94fa32ef799a884419339",
+      "after_sha256": "73a6dafd0ef462293e431249d7a897c8b9f55c10cd7ddb318e3ddbf3657025ab"
+    },
+    {
+      "path": "firmware/components/kira_backend/include/kira_backend.h",
+      "before_sha256": "655553f0d9cea351c67f797c1ce3dce23f95ab99482ee1ccde762082f82c15f6",
+      "after_sha256": "40a6bfa8f77a7113e06855658858be883f8899fb6b67780bb6ca6b109a91b64d"
+    },
+    {
+      "path": "firmware/components/kira_backend/kira_backend.c",
+      "before_sha256": "fe5a740d23acc58db9322aff17ad0bb3e1fca712bc0c148c7f2acd73f8496fdc",
+      "after_sha256": "a33abfac22509f0a46ebf96da05566533f26b8950d35399d5b5c4ef45765eb14"
+    },
+    {
+      "path": "firmware/components/kira_voice/kira_voice.c",
+      "before_sha256": "f552bcd48fa37753bae0cbe6492801e385bfdd9fc779042b582a82d25bf36095",
+      "after_sha256": "38160cee16f510ff7c35a1ecfad7f40c7e9b4c067d1b8bec6391197af185c8be"
+    },
+    {
+      "path": "firmware/tests/backend_test.c",
+      "before_sha256": "e40a53ad681bba90941ba7f31bd3ec3cfffc2ba6e005483b222fe36ee7526642",
+      "after_sha256": "318e024925fdd6a8b78163fc3c6a3221993cc9f50081d42a20494488525f422d"
+    },
+    {
+      "path": "firmware/tests/voice_shutdown_test.c",
+      "before_sha256": "1040aa92087f34f00cc4d480459b85db0323c56ec413ccbc09d821325d43f91c",
+      "after_sha256": "a503d9ce3a3b94b3cb6fe6d875ddcf700be0c6f63402170156aef7328983ed8f"
+    }
+  ]
+}

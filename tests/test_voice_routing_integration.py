@@ -88,6 +88,38 @@ def load_server():
 
 
 class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_personalized_identity_preserves_synthesis_instead_of_local_cue(self):
+        response = self.server._quick_reply_response("Qui es-tu ?", {"id": -1001, "room": "diagnostic", "speaker": "Synthetic"})
+        self.assertIn("Synthetic", response["reply"])
+        self.assertNotIn("local_reply", response)
+
+    async def test_speech_omits_generated_references_without_changing_the_written_answer(self):
+        body = "Example E has a 54 kWh battery."
+        references = "[example.org](https://example.org/specs)"
+        written = body + "\n" + self.server.LANG._d["search_sources"].format(sources=references)
+        self.server.tts_backend.synthesize.return_value = b"synthetic audio"
+        response = await self.client.post("/tts", content=written.encode(), headers={"X-Token": "synthetic_one"})
+        self.assertEqual(response.status_code, 200)
+        self.server.tts_backend.synthesize.assert_called_once_with(body)
+        self.assertIn(references, written)
+
+    async def test_search_style_follows_voice_or_text_without_losing_evidence(self):
+        from services.config_loader import LangConfig
+        from services.inference_profile import text_chat
+
+        root = Path(__file__).parents[1]
+        source = {"title": "Synthetic", "url": "https://example.org/specs", "excerpt": "Example E has a 54 kWh battery."}
+        for language in ("fr", "en"):
+            self.server.LANG = LangConfig(yaml.safe_load((root / "config/lang" / (language + ".yaml")).read_text()))
+            for typed in (False, True):
+                with (text_chat() if typed else contextlib.nullcontext()), patch.object(self.server, "_chat_llm", return_value={"content": source["excerpt"]}) as model:
+                    reply = self.server._search_tool_reply({"status": "found", "sources": [source]}, "Synthetic question")
+                key = "search_reformulation" if typed else "search_spoken_reformulation"
+                self.assertEqual(model.call_args.args[0][0]["content"], self.server.LANG._d[key])
+                self.assertEqual(json.loads(model.call_args.args[0][1]["content"])["evidence"], [source])
+                self.assertIn(source["url"], reply)
+                self.assertIn("54 kWh", reply)
+
     async def test_quick_replies_skip_models_speaker_and_actions_in_both_languages(self):
         from services.config_loader import LangConfig
 
@@ -113,6 +145,7 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(body["end_conversation"], kind == "thanks")
                             self.assertFalse(body["expect_reply"])
                             self.assertEqual(body["ha_ack"], "no_action")
+                            self.assertEqual(body.get("local_reply"), "introduction" if language == "fr" and kind == "identity" else None)
                             self.assertNotIn("X-Kira-Progress", response.headers)
                             if kind != "time":
                                 self.assertEqual(body["reply"], self.server.LANG._d["quick_replies"][kind]["reply"])

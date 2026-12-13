@@ -1,5 +1,28 @@
 # TAB5 firmware integration
 
+## Local identity in 0.3.2
+
+The [identity correction](patches/0006-use-local-identity-reply.patch) targets the
+signed 0.3.1 source hashes in the [voice manifest](voice-source-manifest.json).
+An authenticated successful speech reply may include `local_reply: introduction`.
+When category is `SPEECH`, acknowledgement is `no_action` and the satellite
+interface is French, the worker plays its existing introduction recording.
+Other cases retain dynamic synthesis. Unknown cue values retain synthesis and
+invalid cue types fail response validation. Explicit session closure still applies.
+
+This avoids repeatedly synthesizing a fixed identity sentence after physical
+reports of unusable short generated speech. The local introduction was already
+part of the device resources. Its verified transcript matches the French resource.
+The correction changes no shared assets, models, partition layout, audio format,
+voice speed or private settings. Automatic continuation remains disabled on the
+server pending separate physical qualification.
+
+Run native host tests with coverage, the native security and duplication profile,
+and the complete signed ESP-IDF build. Install the resulting 0.3.2 application
+through the existing signed HTTPS OTA procedure. Keep the previous validated slot
+available for rollback. Do not use the legacy single application USB instructions
+on the migrated OTA partition layout.
+
 ## Signed updates in 0.3.1
 
 The [OTA guide](OTA.md) describes the initial USB partition migration, signed

@@ -189,6 +189,17 @@ Configured charging time and technical specification questions require the
 enabled search tool before a model can answer from memory.
 If the model produces no summary, Kira returns a short attributed search excerpt.
 Charging questions can use one focused source search within the same deadline.
+Voice search summaries use a conversational presentation prompt with short
+sentences and supported practical implications. Written answers retain their
+HTTPS references. Speech synthesis omits only the generated reference footer,
+so the satellite does not recite its domains. Other answer content, numbers,
+units and qualifications are preserved. Text chat keeps its existing summary
+prompt. This presentation does not add simulated emotions or hidden reasoning.
+The optional `llm.spoken_summary_ollama_think` control applies only to spoken
+evidence summaries on Ollama. An absent or null value inherits the general voice
+setting. The qualified configuration selects `false` to produce a final summary
+within the existing token budget. General voice reasoning, text chat and startup
+warmup retain their own settings. Verify model support before selecting an override.
 
 The optional `tts.playback_lead_in_ms` setting adds up to 500 milliseconds of
 silence before generated speech, preserving the original samples and sample
@@ -200,6 +211,9 @@ the English and French resources. They bypass the language model and speaker
 inference. Clock replies use the current server time on every request. Compound
 requests retain their normal routing. Thanks replies explicitly close the voice
 session. The existing speech cache can reuse fixed replies in the selected voice.
+With TAB5 0.3.2, a French identity answer selects the original 2.3 second local
+introduction recording. It bypasses dynamic synthesis and matches the written
+introduction. Other languages and personalized replies retain speech synthesis.
 TAB5 firmware 0.2.38 supports an eight second speech onset window after a spoken
 answer, with a maximum of twelve turns per wake. Automatic continuation is
 disabled by default following a physical report of repeated speech and distorted

@@ -1,0 +1,133 @@
+--- a/firmware/CMakeLists.txt
++++ b/firmware/CMakeLists.txt
+@@ -1,6 +1,6 @@
+ # Author: Emmanuel COLUSSI
+ cmake_minimum_required(VERSION 3.16)
+-set(PROJECT_VER "0.3.1")
++set(PROJECT_VER "0.3.2")
+ if(DEFINED KIRA_FIRMWARE_VERSION)
+     if(NOT KIRA_FIRMWARE_VERSION MATCHES "^[0-9]+[.][0-9]+[.][0-9]+$")
+         message(FATAL_ERROR "The firmware version must contain three numeric components")
+--- a/firmware/components/kira_backend/include/kira_backend.h
++++ b/firmware/components/kira_backend/include/kira_backend.h
+@@ -11,6 +11,7 @@
+     char reply[2049];
+     bool expect_reply;
+     bool end_conversation;
++    bool local_introduction;
+     bool home_action_completed;
+ } kira_backend_reply_t;
+ 
+--- a/firmware/components/kira_backend/kira_backend.c
++++ b/firmware/components/kira_backend/kira_backend.c
+@@ -218,6 +218,7 @@
+     const cJSON* text = cJSON_GetObjectItemCaseSensitive(json, "reply");
+     const cJSON* followup = cJSON_GetObjectItemCaseSensitive(json, "expect_reply");
+     const cJSON* ending = cJSON_GetObjectItemCaseSensitive(json, "end_conversation");
++    const cJSON* local_reply = cJSON_GetObjectItemCaseSensitive(json, "local_reply");
+     const cJSON* category = cJSON_GetObjectItemCaseSensitive(json, "category");
+     const cJSON* acknowledgement = cJSON_GetObjectItemCaseSensitive(json, "ha_ack");
+     const cJSON* reason = cJSON_GetObjectItemCaseSensitive(json, "reason");
+@@ -228,6 +229,7 @@
+     else if (!envelope_valid
+         || strcmp(status->valuestring, "success") || !cJSON_IsString(text)
+         || (ending && !cJSON_IsBool(ending))
++        || (local_reply && !cJSON_IsString(local_reply))
+         || strlen(text->valuestring) >= sizeof(reply->reply))
+         error = ESP_ERR_INVALID_RESPONSE;
+     else
+@@ -236,6 +238,10 @@
+         strcpy(reply->reply, text->valuestring);
+         reply->expect_reply = cJSON_IsTrue(followup);
+         reply->end_conversation = cJSON_IsTrue(ending);
++        reply->local_introduction = cJSON_IsString(local_reply)
++            && !strcmp(local_reply->valuestring, "introduction")
++            && cJSON_IsString(category) && !strcmp(category->valuestring, "SPEECH")
++            && cJSON_IsString(acknowledgement) && !strcmp(acknowledgement->valuestring, "no_action");
+         reply->home_action_completed = !reply->expect_reply
+             && cJSON_IsString(category) && !strcmp(category->valuestring, "HA")
+             && cJSON_IsString(acknowledgement) && !strcmp(acknowledgement->valuestring, "ok");
+--- a/firmware/components/kira_voice/kira_voice.c
++++ b/firmware/components/kira_voice/kira_voice.c
+@@ -110,7 +110,17 @@
+         wav = NULL;
+         if (error != ESP_OK || cancelled())
+             return cancelled() ? ESP_OK : error;
+-        if (reply.home_action_completed && config.ui_language == KIRA_LANGUAGE_FRENCH)
++        if (reply.local_introduction && config.ui_language == KIRA_LANGUAGE_FRENCH)
++        {
++            phase(KIRA_VOICE_SPEAKING);
++            int64_t started = esp_timer_get_time();
++            error = kira_audio_play_local(KIRA_AUDIO_GREETING_MESSAGE, cancelled);
++            if (error != ESP_OK || cancelled())
++                return cancelled() ? ESP_OK : error;
++            ESP_LOGI(TAG, "Local identity playback completed: elapsed_ms=%u",
++                (unsigned)((esp_timer_get_time() - started) / 1000));
++        }
++        else if (reply.home_action_completed && config.ui_language == KIRA_LANGUAGE_FRENCH)
+         {
+             phase(KIRA_VOICE_SPEAKING);
+             error = kira_audio_play_local(KIRA_AUDIO_COMPLETED_MESSAGE, cancelled);
+--- a/firmware/tests/backend_test.c
++++ b/firmware/tests/backend_test.c
+@@ -162,6 +162,20 @@
+     assert(!strcmp(reply.reply, "Bonjour") && reply.expect_reply);
+     assert(!reply.home_action_completed);
+     assert(!reply.end_conversation);
++    response("{\"status\":\"success\",\"reply\":\"Synthetic\",\"category\":\"SPEECH\",\"ha_ack\":\"no_action\",\"local_reply\":\"introduction\"}");
++    assert(kira_backend_transcribe(&config, input, sizeof(input), &reply, cancelled) == ESP_OK);
++    assert(reply.local_introduction);
++    response("{\"status\":\"success\",\"reply\":\"Synthetic\",\"category\":\"SPEECH\",\"ha_ack\":\"no_action\",\"local_reply\":\"future_cue\"}");
++    assert(kira_backend_transcribe(&config, input, sizeof(input), &reply, cancelled) == ESP_OK);
++    assert(!reply.local_introduction);
++    response("{\"status\":\"success\",\"reply\":\"Synthetic\",\"category\":\"HA\",\"ha_ack\":\"no_action\",\"local_reply\":\"introduction\"}");
++    assert(kira_backend_transcribe(&config, input, sizeof(input), &reply, cancelled) == ESP_OK);
++    assert(!reply.local_introduction);
++    response("{\"status\":\"success\",\"reply\":\"Synthetic\",\"local_reply\":\"introduction\"}");
++    assert(kira_backend_transcribe(&config, input, sizeof(input), &reply, cancelled) == ESP_OK);
++    assert(!reply.local_introduction);
++    response("{\"status\":\"success\",\"reply\":\"Synthetic\",\"local_reply\":true}");
++    assert(kira_backend_transcribe(&config, input, sizeof(input), &reply, cancelled) == ESP_ERR_INVALID_RESPONSE);
+     response("{\"status\":\"success\",\"reply\":\"Thanks\",\"end_conversation\":true}");
+     assert(kira_backend_transcribe(&config, input, sizeof(input), &reply, cancelled) == ESP_OK);
+     assert(reply.end_conversation && !reply.expect_reply);
+--- a/firmware/tests/voice_shutdown_test.c
++++ b/firmware/tests/voice_shutdown_test.c
+@@ -11,6 +11,7 @@
+ #include "../components/kira_voice/kira_voice.c"
+ 
+ static unsigned sends, stops, local_plays;
++static unsigned introduction_plays;
+ static uint8_t last_request;
+ static esp_err_t local_error;
+ static bool cancel_local_play;
+@@ -51,7 +52,9 @@
+ {
+     assert(cancel && !cancel());
+     assert(state.phase == KIRA_VOICE_SPEAKING);
+-    if (message == KIRA_AUDIO_COMPLETED_MESSAGE)
++    if (message == KIRA_AUDIO_GREETING_MESSAGE)
++        ++introduction_plays;
++    else if (message == KIRA_AUDIO_COMPLETED_MESSAGE)
+         ++completed_plays;
+     else
+     {
+@@ -237,6 +240,18 @@
+     backend_reply.reply[0] = 0;
+     followup_captures = 0;
+     assert(conversation(MANUAL_REQUEST) == ESP_OK && !followup_captures);
++    strcpy(backend_reply.reply, "Synthetic introduction");
++    backend_reply.local_introduction = true;
++    backend_reply.end_conversation = true;
++    unsigned before_synthesis = syntheses;
++    assert(conversation(MANUAL_REQUEST) == ESP_OK && introduction_plays == 1);
++    assert(syntheses == before_synthesis);
++    local_error = ESP_FAIL;
++    assert(conversation(MANUAL_REQUEST) == ESP_FAIL && introduction_plays == 2);
++    local_error = ESP_OK;
++    config.ui_language = KIRA_LANGUAGE_ENGLISH;
++    assert(conversation(MANUAL_REQUEST) == ESP_OK && introduction_plays == 2);
++    assert(syntheses == before_synthesis + 1);
+     puts("Voice shutdown gate: manual/native wake rejection, active cancellation, and failure resume passed.");
+     return 0;
+ }

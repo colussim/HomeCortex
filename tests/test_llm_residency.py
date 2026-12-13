@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, mock_open, patch
 
-from services.inference_profile import text_chat
+from services.inference_profile import spoken_summary, text_chat
 
 CONFIG = {
     "llm": {
@@ -53,6 +53,30 @@ def load_backend(config=None):
 
 
 class ResidencyTests(unittest.TestCase):
+    def test_spoken_summary_override_preserves_general_voice_text_and_warmup(self):
+        for summary in (None, False, True):
+            config = copy.deepcopy(CONFIG)
+            config["llm"].update(ollama_think=True, chat_ollama_think=True, spoken_summary_ollama_think=summary)
+            module, sdk = load_backend(config)
+            sdk.chat.return_value = {"message": {"content": "Synthetic"}}
+            with spoken_summary():
+                module.chat([])
+                self.assertIs(sdk.chat.call_args.kwargs["think"], summary if summary is not None else True)
+                with text_chat():
+                    module.chat([])
+                    self.assertTrue(sdk.chat.call_args.kwargs["think"])
+                module.warmup()
+                self.assertTrue(sdk.Client.return_value.generate.call_args.kwargs["think"])
+            module.chat([])
+            self.assertTrue(sdk.chat.call_args.kwargs["think"])
+
+    def test_invalid_summary_thinking_fails_before_provider_access(self):
+        for value in (0, 1, "false", [], {}):
+            config = copy.deepcopy(CONFIG)
+            config["llm"]["spoken_summary_ollama_think"] = value
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "spoken_summary_ollama_think"):
+                load_backend(config)
+
     def test_runtime_profile_reports_loaded_configuration_without_inference(self):
         module, sdk = load_backend()
         self.assertEqual(module.runtime_profile(), {

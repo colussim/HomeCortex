@@ -34,7 +34,7 @@ from typing import NotRequired, TypedDict
 
 from dotenv import load_dotenv
 
-from services.inference_profile import is_text_chat
+from services.inference_profile import is_spoken_summary, is_text_chat
 
 load_dotenv()
 
@@ -71,6 +71,10 @@ def _load_kira_config() -> dict:
     if chat_thinking is not None and type(chat_thinking) is not bool:
         raise ValueError("llm.chat_ollama_think must be a boolean or null")
 
+    summary_thinking = llm.get("spoken_summary_ollama_think")
+    if summary_thinking is not None and type(summary_thinking) is not bool:
+        raise ValueError("llm.spoken_summary_ollama_think must be a boolean or null")
+
     return {
         "backend": llm["backend"],
         "model": llm["model"],
@@ -82,6 +86,7 @@ def _load_kira_config() -> dict:
         "ollama_keep_alive": keep_alive,
         "ollama_think": thinking,
         "chat_ollama_think": chat_thinking,
+        "spoken_summary_ollama_think": summary_thinking,
     }
 
 
@@ -97,6 +102,7 @@ LLM_NUM_PREDICT = _cfg["num_predict"]
 LLM_KEEP_ALIVE = _cfg["ollama_keep_alive"]
 LLM_THINK: bool | None = _cfg["ollama_think"]
 CHAT_LLM_THINK: bool | None = _cfg["chat_ollama_think"]
+SPOKEN_SUMMARY_LLM_THINK: bool | None = _cfg["spoken_summary_ollama_think"]
 
 class ThinkingOptions(TypedDict):
     think: NotRequired[bool]
@@ -172,6 +178,8 @@ class _OllamaBackend:
     def _chat_thinking_options(self) -> ThinkingOptions:
         if is_text_chat() and CHAT_LLM_THINK is not None:
             return {"think": CHAT_LLM_THINK}
+        if not is_text_chat() and is_spoken_summary() and SPOKEN_SUMMARY_LLM_THINK is not None:
+            return {"think": SPOKEN_SUMMARY_LLM_THINK}
         return self._thinking_options
 
     def warmup(self, messages=None, tools=None) -> None:
