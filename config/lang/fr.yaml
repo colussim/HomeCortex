@@ -840,3 +840,7 @@ semantic_memory:
   - dans une fiction
   - imaginons
   - faisons semblant
+
+voice_input_filter:
+  ignored_transcriptions:
+  - Merci d'avoir regardé cette vidéo

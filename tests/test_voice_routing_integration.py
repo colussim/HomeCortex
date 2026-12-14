@@ -99,6 +99,44 @@ def load_server():
 
 
 class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_media_signoff_after_home_action_does_not_start_a_second_exchange(self):
+        self.server.KIRA._d.setdefault('memory',{})['natural']={'enabled':True,'semantic':True,'shared_channels':[-1001]}
+        command=await self.post_turn('/transcribe','Éteins lampe Globe')
+        self.assertEqual(command.json()['ha_ack'],'ok')
+        self.server.ask_home_assistant.assert_called_once()
+        self.server.memory.reset_mock()
+        self.server.stt.transcribe.return_value="Merci d'avoir regardé cette vidéo !"
+        response=await self.client.post('/transcribe',content=b'synthetic audio',headers={'X-Token':'synthetic_one','X-Kira-Progress':'audio-v1'})
+        self.assertEqual(response.json(),{'status':'ignored','reason':'noise'})
+        self.assertNotIn('X-Kira-Progress',response.headers)
+        self.assertNotIn('reply',response.json())
+        self.server.ask_home_assistant.assert_called_once()
+        self.server.llm.chat.assert_not_called()
+        self.server.llm.extract_memory.assert_not_called()
+        self.server.memory.save_exchange.assert_not_called()
+        self.server.memory.track_query.assert_not_called()
+        self.server.memory.save_explicit_note.assert_not_called()
+        response=await self.post_turn('/transcribe','Quelle heure est-il ?')
+        self.assertEqual(response.json()['status'],'success')
+        response=await self.post_turn('/transcribe','Merci')
+        self.assertEqual(response.json()['reply'],self.server.LANG._d['quick_replies']['thanks']['reply'])
+
+    async def test_ignored_voice_phrases_remain_available_as_text_and_quoted_questions(self):
+        from services.config_loader import LangConfig
+
+        self.server.llm.chat.return_value={'content':'Synthetic explanation'}
+        for language,phrase in [('fr',"Merci d'avoir regardé cette vidéo !"),('en','Thanks for watching this video!')]:
+            resources=yaml.safe_load((Path(__file__).parents[1]/'config/lang'/(language+'.yaml')).read_text())
+            self.server.LANG=LangConfig(resources)
+            ignored=await self.post_turn('/transcribe',phrase)
+            self.assertEqual(ignored.json(),{'status':'ignored','reason':'noise'})
+            chat=await self.post_turn('/chat',phrase)
+            self.assertEqual(chat.json()['status'],'success')
+            quoted=await self.post_turn('/transcribe','Explain this phrase: '+phrase)
+            self.assertEqual(quoted.json()['reply'],'Synthetic explanation')
+        self.assertEqual(self.server.llm.chat.call_count,4)
+        self.server.ask_home_assistant.assert_not_called()
+
     async def test_semantic_memory_understands_new_context_and_shares_quoted_evidence(self):
         from services.conversation_memory import ConversationMemory
         from services.natural_memory import MemoryPolicy

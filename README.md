@@ -251,6 +251,17 @@ Version 0.3.5 replaces the rejected synthetic recording with a 2.722 second
 recording. It preserves the identity words and playback implementation. The
 generation settings belong only to this prerecorded asset and do not change
 the runtime voice profile or other replies.
+The voice boundary rejects configured complete media signoffs such as
+`Merci d'avoir regardé cette vidéo`. A silent or noisy followup can otherwise
+be transcribed as this unrelated sentence and trigger another spoken response.
+The versioned French and English `voice_input_filter.ignored_transcriptions`
+resources match complete normalized phrases only. Rejected speech returns the
+existing `ignored` / `noise` envelope before progress, memory or model processing.
+The TAB5 closes that empty turn without another announcement. Ordinary thanks,
+real followups, typed chat and questions quoting these words keep their routes.
+This is a focused transcription safeguard, not acoustic echo cancellation or a
+guarantee that every ambient sound or recognition error will be rejected.
+
 TAB5 firmware 0.2.38 supports an eight second speech onset window after a spoken
 answer, with a maximum of twelve turns per wake. Automatic continuation is
 disabled by default following a physical report of repeated speech and distorted

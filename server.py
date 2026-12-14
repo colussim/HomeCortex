@@ -51,6 +51,7 @@ from services.request_scheduler import (
 from services.semantic_memory import SelectedMemory, SemanticMemory, select_evidence
 from services.spoken_response import spoken_text
 from services.stage_timing import observation, record_model, timed
+from services.voice_input_filter import VoiceInputFilter
 from transport.inference_response import inference_response
 
 # ------------------------- Centralized YAML configuration ------------------------- 
@@ -1183,6 +1184,10 @@ def _process_audio_turn(audio_data: bytes, satellite: dict) -> dict:
             return {"status": "ignored", "reason": "noise"}
 
         if HOME_COMMAND_ROUTING.is_wake_only(user_text):
+            return {"status": "ignored", "reason": "noise"}
+
+        if VoiceInputFilter(LANG._d).ignores(user_text):
+            logging.getLogger(__name__).info("Nonconversational voice transcription ignored")
             return {"status": "ignored", "reason": "noise"}
 
         explicit = _explicit_memory_response(user_text, satellite)

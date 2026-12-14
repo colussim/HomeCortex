@@ -697,3 +697,8 @@ semantic_memory:
   - in a fiction
   - let us imagine
   - let us pretend
+
+voice_input_filter:
+  ignored_transcriptions:
+  - Thanks for watching this video
+  - Thank you for watching this video
