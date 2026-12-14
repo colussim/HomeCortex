@@ -283,5 +283,13 @@
     "stop": "Stop reading",
     "failed": "Voice playback failed. Your reply is preserved. Try reading it again.",
     "artworkFailed": "Facial animation is unavailable."
+  },
+  "chatStream": {
+    "thinking": "Preparing a response",
+    "searching": "Searching for sources",
+    "tool": "Checking the requested information or action",
+    "responding": "Writing a response",
+    "stop": "Stop response",
+    "interrupted": "Response stopped. This partial text is unfinished. An action already started may still complete."
   }
 }

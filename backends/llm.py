@@ -36,6 +36,7 @@ from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
+from services.chat_stream import ChatStream
 from services.inference_profile import is_spoken_summary, is_text_chat
 
 load_dotenv()
@@ -149,6 +150,16 @@ def chat(messages: list[dict], tools: list[dict] | None = None) -> dict:
     return _load_backend().chat(messages, tools)
 
 
+def chat_stream(messages: list[dict], tools: list[dict] | None, stream: ChatStream) -> dict:
+    backend = _load_backend()
+    stream.check()
+    if isinstance(backend, _OllamaBackend):
+        return backend.chat_stream(messages, tools, stream)
+    result = backend.chat(messages, tools)
+    stream.check()
+    return result
+
+
 def extract_memory(messages: list[dict]) -> dict:
     if len(json.dumps(messages)) > 20000:
         raise ValueError("Memory extraction input exceeds its bound")
@@ -220,7 +231,7 @@ class _OllamaBackend:
             **self._thinking_options,
         )
 
-    def chat(self, messages: list[dict], tools: list[dict] | None = None) -> dict:
+    def _chat_options(self, messages: list[dict], tools: list[dict] | None) -> dict:
         kwargs = {
             "model": LLM_MODEL,
             "messages": messages,
@@ -237,8 +248,10 @@ class _OllamaBackend:
         }
         if tools:
             kwargs["tools"] = tools
+        return kwargs
 
-        resp = self._ollama.chat(**kwargs)
+    def chat(self, messages: list[dict], tools: list[dict] | None = None) -> dict:
+        resp = self._ollama.chat(**self._chat_options(messages, tools))
 
         # Normalisation
         tool_calls = None
@@ -250,6 +263,42 @@ class _OllamaBackend:
             "tool_calls": tool_calls,
             "raw": resp,
         }
+
+    def chat_stream(self, messages: list[dict], tools: list[dict] | None, stream: ChatStream) -> dict:
+        import httpx
+
+        client = self._ollama.Client(timeout=httpx.Timeout(30, connect=5, write=5, pool=5))
+        content = ""
+        calls: list = []
+        last = None
+        try:
+            chunks = client.chat(**self._chat_options(messages, tools), stream=True)
+            try:
+                for chunk in chunks:
+                    stream.check()
+                    if chunk.message.tool_calls:
+                        if not calls:
+                            stream.emit({"type": "reset"})
+                        calls.extend(chunk.message.tool_calls)
+                        if len(calls) > 16:
+                            raise ValueError("Model tool response exceeds its bound")
+                    if chunk.message.content and not calls:
+                        content += chunk.message.content
+                        if len(content) > 65536:
+                            raise ValueError("Model response exceeds its bound")
+                        stream.emit({"type": "delta", "text": chunk.message.content})
+                    last = chunk
+            finally:
+                if hasattr(chunks, "close"):
+                    chunks.close()
+        finally:
+            client._client.close()
+        stream.check()
+        if last is None or not last.done or last.done_reason == "length":
+            raise ValueError("Model stream did not complete")
+        if not calls and not content.strip():
+            raise ValueError("Model stream returned no answer")
+        return {"content": content if not calls else "", "tool_calls": calls or None, "raw": last}
 
     def extract_memory(self, messages: list[dict]) -> dict:
         host = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")

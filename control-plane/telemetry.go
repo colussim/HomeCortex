@@ -196,7 +196,7 @@ func (t *telemetry) middleware(next http.Handler) http.Handler {
 
 func telemetryRoute(path string) string {
 	switch path {
-	case "/auth/session", "/api/v1/system", "/api/v1/settings", "/api/v1/openapi", "/api/v1/services", "/api/v1/events", "/api/v1/logs/stream", "/api/v1/config", "/api/v1/ollama/model", "/api/v1/ollama/models", "/api/v1/diagnostics", "/api/v1/resources", "/api/v1/backups", "/api/v1/chat", "/api/v1/chat/speech":
+	case "/auth/session", "/api/v1/system", "/api/v1/settings", "/api/v1/openapi", "/api/v1/services", "/api/v1/events", "/api/v1/logs/stream", "/api/v1/config", "/api/v1/ollama/model", "/api/v1/ollama/models", "/api/v1/diagnostics", "/api/v1/resources", "/api/v1/backups", "/api/v1/chat", "/api/v1/chat/speech", "/api/v1/chat/stream":
 		return path
 	}
 	parts := strings.Split(path, "/")

@@ -283,5 +283,13 @@
     "stop": "Arrêter la lecture",
     "failed": "La lecture vocale a échoué. La réponse est conservée. Relancez sa lecture.",
     "artworkFailed": "L’animation du visage est indisponible."
+  },
+  "chatStream": {
+    "thinking": "Préparation de la réponse",
+    "searching": "Recherche de sources",
+    "tool": "Vérification de l’information ou de l’action demandée",
+    "responding": "Rédaction de la réponse",
+    "stop": "Arrêter la réponse",
+    "interrupted": "Réponse arrêtée. Ce texte partiel est inachevé. Une action déjà commencée peut encore aboutir."
   }
 }

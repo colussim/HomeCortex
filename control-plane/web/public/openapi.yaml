@@ -1777,6 +1777,50 @@ paths:
         schema:
           type: string
           pattern: "^homecortex-.*\\.zip$"
+  "/api/v1/chat/stream":
+    post:
+      summary: Generate a progressive text conversation reply
+      operationId: post__api_v1_chat_stream
+      description: >-
+        Requires the existing administrator session or bearer token and verified
+        HTTPS. Proxies the authenticated Core /chat/stream route without retries.
+        Newline delimited JSON carries status, delta, reset, done and error events.
+        Delta text is provisional. Reset retracts a draft before tool execution.
+        Only done.result is authoritative. Reasoning and credentials are never
+        transmitted. The two minute lifetime and two MiB response bound apply.
+        Disconnect cancels generation cooperatively. A device action already
+        started can complete and must not be replayed automatically.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: {type: string, minLength: 1, maxLength: 65536}
+                room: {type: string, maxLength: 128}
+            example: {text: Compare Mars and Venus, room: study}
+      responses:
+        '200':
+          description: >-
+            Progressive events. A missing done event is incomplete even after HTTP
+            success. Empty lines are heartbeats. Read aloud is available only for
+            a completed reply. Status phases are thinking, searching and tool.
+          content:
+            application/x-ndjson:
+              schema: {type: string}
+              example: |
+                {"type":"status","phase":"thinking"}
+                {"type":"delta","text":"Mars is "}
+                {"type":"delta","text":"a planet."}
+                {"type":"done","result":{"status":"success","reply":"Mars is a planet."}}
+        '400': {description: Invalid text, room or request body}
+        '401': {description: Administrator authentication required}
+        '403': {description: Forbidden host or origin}
+        '426': {description: HTTPS required}
+        '502': {description: Core unavailable or incompatible stream}
+        '503': {description: Administrator authentication is not configured}
   "/api/v1/chat/speech":
     post:
       summary: Read text using the configured Kira voice

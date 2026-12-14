@@ -134,7 +134,12 @@ Omitting the chat setting or using `null` inherits the voice setting. Only model
 that support the selected thinking control should use an explicit override.
 The selection applies to the complete text turn, including tool followups.
 It preserves authentication, conversation ordering and voice model ownership.
-The chat still returns a complete JSON response rather than incremental text.
+Legacy chat routes still return a complete JSON response. The development
+dashboard uses authenticated progressive chat, with visible response fragments,
+localized tool status and a Stop response control. Only a completed reply can
+be read aloud. Stopped drafts are marked unfinished and do not become completed
+model exchanges. An action already started can still complete after stopping.
+Deploy the Python Core and Go dashboard together for this transport.
 
 The conversation screen includes Kira’s Nordic Tab5 portrait with optional facial
 animation. Select **Read aloud** on a reply to hear the configured Kira voice.

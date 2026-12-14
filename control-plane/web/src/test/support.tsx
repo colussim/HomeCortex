@@ -93,7 +93,7 @@ export function fixtureResponse(path: string): unknown {
   if (path.startsWith('/api/v1/files/')) return { content: 'llm:\n  model: configured-model\n' };
   if (path === '/api/v1/backups') return { backups: [backup] };
   if (path === '/api/v1/resources') return sample;
-  if (path === '/api/v1/chat') return { reply: 'Original assistant answer' };
+  if (path === '/api/v1/chat/stream') return { reply: 'Original assistant answer' };
   return { status: 'accepted' };
 }
 
@@ -130,6 +130,11 @@ export const modelLibrary: ModelLibrary = {
 };
 
 export function response(body: unknown, status = 200): Response {
+  if (body && typeof body === 'object' && 'reply' in body)
+    return new Response(JSON.stringify({ type: 'done', result: body }) + '\n', {
+      status,
+      headers: { 'Content-Type': 'application/x-ndjson' },
+    });
   return {
     ok: status >= 200 && status < 300,
     status,

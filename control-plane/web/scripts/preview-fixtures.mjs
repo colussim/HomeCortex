@@ -78,6 +78,28 @@ const server = createServer(async (req, res) => {
         return;
       }
       if (req.method === 'POST') {
+        if (path === '/api/v1/chat/stream') {
+          res.writeHead(200, {
+            'Content-Type': 'application/x-ndjson',
+            'Cache-Control': 'no-store',
+          });
+          const parts = [
+            'Fixture response. ',
+            'The conversation is progressive. ',
+            'No household command was executed.',
+          ];
+          res.write(JSON.stringify({ type: 'status', phase: 'thinking' }) + '\n');
+          let index = 0;
+          const timer = setInterval(() => {
+            res.write(JSON.stringify({ type: 'delta', text: parts[index++] }) + '\n');
+            if (index === parts.length) {
+              clearInterval(timer);
+              res.end(JSON.stringify({ type: 'done', result: { reply: parts.join('') } }) + '\n');
+            }
+          }, 600);
+          res.on('close', () => clearInterval(timer));
+          return;
+        }
         if (path === '/api/v1/chat')
           json({ reply: 'Fixture response. No household command was executed.' });
         else if (

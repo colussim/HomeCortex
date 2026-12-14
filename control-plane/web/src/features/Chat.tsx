@@ -3,41 +3,27 @@
 // SPDX-License-Identifier: MIT
 
 import { useState, type FormEvent } from 'react';
-import { mutate } from '../api/client';
 import { useInterface } from '../app/InterfaceContext';
 import { Button } from '../components/Button';
 import { Feedback } from '../components/Feedback';
-import { useOperation } from '../hooks/useOperation';
+import { useChat } from '../hooks/useChat';
 import { Companion } from './companion/Companion';
 import { useSpeech } from './companion/useSpeech';
 
-type Message = { kind: 'welcome' | 'user' | 'answer' | 'failure'; text?: string; room?: string };
-
 export function Chat({ active = true }: { active?: boolean }) {
   const { t } = useInterface();
-  const [messages, setMessages] = useState<Message[]>([{ kind: 'welcome' }]);
   const [text, setText] = useState('');
   const [room, setRoom] = useState('chat');
-  const operation = useOperation();
+  const chat = useChat();
   const speech = useSpeech(active);
   const [motion, setMotion] = useState(true);
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const prompt = text.trim();
-    if (!prompt || operation.pending) return;
+    if (!prompt || chat.pending) return;
     speech.stop();
-    const succeeded = await operation.run('chat', async () => {
-      setMessages((current) => [...current, { kind: 'user', text: prompt, room }]);
-      setText('');
-      const body = await mutate<{ reply?: string; error?: string }>('/api/v1/chat', {
-        text: prompt,
-        room,
-      });
-      if (typeof body.reply !== 'string' || !body.reply.trim())
-        throw new Error('The assistant response did not contain a reply.');
-      setMessages((current) => [...current, { kind: 'answer', text: body.reply }]);
-    });
-    if (!succeeded) setMessages((current) => [...current, { kind: 'failure' }]);
+    setText('');
+    await chat.send(prompt, room);
   }
   return (
     <section className="chat-panel" data-oa-context="app">
@@ -51,8 +37,8 @@ export function Chat({ active = true }: { active?: boolean }) {
               ? t.companion.preparing
               : speech.playback?.phase === 'speaking'
                 ? t.companion.speaking
-                : operation.pending
-                  ? t.companion.thinking
+                : chat.pending
+                  ? t.chatStream[chat.phase]
                   : t.companion.ready}
           </p>
           <label className="companion-motion">
@@ -84,9 +70,10 @@ export function Chat({ active = true }: { active?: boolean }) {
           </div>
         </div>
         <div className="messages">
-          {messages.map((message, index) => (
+          {chat.messages.map((message, index) => (
             <article
-              key={index}
+              key={message.id}
+              aria-busy={message.kind === 'draft'}
               className={`message ${message.kind === 'user' ? 'message--user' : ''} ${message.kind === 'failure' ? 'message--failure' : ''}`}
             >
               <p className="message-author">
@@ -104,6 +91,13 @@ export function Chat({ active = true }: { active?: boolean }) {
                     ? t.chatFailure
                     : message.text}
               </p>
+              {message.kind === 'draft' && (
+                <p className="meta" role="status">
+                  {t.chatStream[chat.phase]}
+                </p>
+              )}
+              {message.kind === 'interrupted' && <p className="meta">{t.chatStream.interrupted}</p>}
+              {message.kind === 'failure' && message.text && <p>{message.text}</p>}
               {message.kind === 'answer' && (
                 <Button
                   icon="play"
@@ -122,7 +116,7 @@ export function Chat({ active = true }: { active?: boolean }) {
             </article>
           ))}
         </div>
-        <Feedback error={operation.error} />
+        <Feedback error={chat.error} />
         <form className="composer" onSubmit={(event) => void send(event)}>
           <label className="field-label">
             {t.yourMessage}
@@ -132,7 +126,6 @@ export function Chat({ active = true }: { active?: boolean }) {
               maxLength={8000}
               onChange={(event) => setText(event.target.value)}
               placeholder={t.chatPlaceholder}
-              readOnly={operation.pending !== null}
               required
             />
           </label>
@@ -144,17 +137,22 @@ export function Chat({ active = true }: { active?: boolean }) {
                 value={room}
                 maxLength={128}
                 onChange={(event) => setRoom(event.target.value)}
-                disabled={operation.pending !== null}
+                disabled={chat.pending}
               />
             </label>
+            {chat.pending && (
+              <Button icon="stop" onClick={chat.stop}>
+                {t.chatStream.stop}
+              </Button>
+            )}
             <Button
               type="submit"
               icon="send"
               variant="primary"
-              busy={operation.pending !== null}
-              disabled={!text.trim()}
+              busy={chat.pending}
+              disabled={chat.pending || !text.trim()}
             >
-              {operation.pending ? t.actionInProgress : t.send}
+              {chat.pending ? t.actionInProgress : t.send}
             </Button>
           </div>
         </form>

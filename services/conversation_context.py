@@ -16,12 +16,15 @@ class ConversationContext:
     language_name: str
     default_city: str
     spoken_instruction: str = ""
+    chat_instruction: str = ""
     static_prefix: str = field(init=False, repr=False)
     _reference_suffix: str = field(init=False, repr=False)
 
     def __post_init__(self):
         if not isinstance(self.spoken_instruction, str) or len(self.spoken_instruction) > 4096:
             raise ValueError("Spoken presentation instruction must be a bounded string")
+        if not isinstance(self.chat_instruction, str) or len(self.chat_instruction) > 4096:
+            raise ValueError("Chat presentation instruction must be a bounded string")
         known = {"date", "room", "location", "language_name", "default_city"}
         fields = {
             name
@@ -88,7 +91,8 @@ class ConversationContext:
             "content": "HomeCortex context record:\n"
             + json.dumps(context, ensure_ascii=False),
         }
-        prefix = self.static_prefix + ("\n" + self.spoken_instruction if spoken and self.spoken_instruction else "")
+        instruction = self.spoken_instruction if spoken else self.chat_instruction
+        prefix = self.static_prefix + ("\n" + instruction if instruction else "")
         return [
             {"role": "system", "content": prefix},
             metadata,

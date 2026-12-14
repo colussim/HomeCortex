@@ -702,3 +702,6 @@ voice_input_filter:
   ignored_transcriptions:
   - Thanks for watching this video
   - Thank you for watching this video
+
+chat_conversation_instruction: >-
+  Use the recent conversation to resolve short followup questions and comparisons. Accept explicit corrections and use the corrected subject in later answers. If a requested action or its target is ambiguous, ask one focused clarification and do not guess or execute it. Give a direct concise answer first and expand when asked. Keep hypothetical discussion separate from user facts. Never claim a memory change or completed action without the responsible system result.

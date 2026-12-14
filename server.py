@@ -30,6 +30,7 @@ from ollama import ResponseError
 from backends import llm, memory, stt
 from backends import tts as tts_backend
 from services.answer_reuse import AnswerReuse
+from services.chat_stream import chat_phase, current_stream
 from services.conversation_context import ConversationContext
 from services.conversation_memory import ConversationMemory
 from services.diagnostics import report_failure
@@ -52,6 +53,7 @@ from services.semantic_memory import SelectedMemory, SemanticMemory, select_evid
 from services.spoken_response import spoken_text
 from services.stage_timing import observation, record_model, timed
 from services.voice_input_filter import VoiceInputFilter
+from transport.chat_response import chat_response
 from transport.inference_response import inference_response
 
 # ------------------------- Centralized YAML configuration ------------------------- 
@@ -363,7 +365,12 @@ MOTS_KIRA = PERSONAS.assistant_variants
 @timed("llm")
 def _chat_llm(messages, tools=None):
     notify_inference_started()
-    if llm.backend_name() == "ollama":
+    stream = current_stream()
+    if stream is not None:
+        chat_phase("thinking")
+        operation = lambda: llm.chat_stream(messages, tools, stream)
+        result = operation() if llm.backend_name() == "ollama" else LOCAL_LLM_WORKER.call(operation)
+    elif llm.backend_name() == "ollama":
         result = llm.chat(messages, tools=tools)
     else:
         result = LOCAL_LLM_WORKER.call(llm.chat, messages, tools=tools)
@@ -395,7 +402,7 @@ app = FastAPI(lifespan=_lifespan)
 
 @app.middleware("http")
 async def measure_processing_stages(request: Request, call_next):
-    if request.url.path not in {"/transcribe", "/chat", "/tts"}:
+    if request.url.path not in {"/transcribe", "/chat", "/chat/stream", "/tts"}:
         return await call_next(request)
     with observation() as timings:
         response = await call_next(request)
@@ -750,6 +757,7 @@ CONVERSATION_CONTEXT = ConversationContext(
     language_name=LANG.language_name,
     default_city=KIRA.weather_default_city,
     spoken_instruction=LANG._d.get("voice_conversation_instruction", ""),
+    chat_instruction=LANG._d.get("chat_conversation_instruction", ""),
 )
 
 
@@ -867,6 +875,7 @@ def router_llm(user_text: str, satellite: dict) -> tuple[str, str, bool]:
             "text_chat": is_text_chat(), "date": now.split(" ", 1)[0],
             "prompt": CONVERSATION_CONTEXT.static_prefix,
             "voice_style": LANG._d.get("voice_conversation_instruction", ""),
+            "chat_style": LANG._d.get("chat_conversation_instruction", ""),
             "memory": memory.build_factual_memory_context(sat_id),
             "model": KIRA._d.get("llm", {}),
         })
@@ -971,6 +980,7 @@ def _execute_tools(response: dict, messages: list, sat_id: int) -> tuple[str, st
         if func_name not in SERVICES_DYNAMIQUES:
             return "SPEECH", LANG.tool_unknown, False
 
+        chat_phase("searching" if func_name == "web_search" else "tool")
         logging.getLogger(__name__).info("Assistant tool requested", extra={"tool": func_name})
         resultat = SERVICES_DYNAMIQUES[func_name](**args)
 
@@ -996,6 +1006,9 @@ def _execute_tools(response: dict, messages: list, sat_id: int) -> tuple[str, st
             followup = _chat_llm(followup_msgs)
             reply    = followup.get("content", "").strip()
 
+        stream = current_stream()
+        if stream is not None:
+            stream.check()
         push_memory(sat_id, "user",      messages[-1]["content"])
         push_memory(sat_id, "assistant", reply)
         memory.save_exchange(sat_id, messages[-1]["content"], reply)
@@ -1016,6 +1029,7 @@ def personalize(reply: str, satellite: dict) -> str:
 def execute_category(category: str, user_text: str, satellite: dict) -> tuple[str, str]:
     """Exécution des catégories HA (et fallback si LLM désactivé)."""
     if category == "HA":
+        chat_phase("tool")
         ha_res = ask_home_assistant(user_text, satellite["room"])
         reply  = personalize(ha_res["speech"], satellite)
         sat_id = satellite["id"]
@@ -1644,13 +1658,13 @@ async def proactive_alert(request: Request):
         raise HTTPException(status_code=502, detail=f"ESP32 unreachable : {e}")
 
 
+@app.post("/chat/stream")
 @app.post("/chat")
 async def chat_text(request: Request):
     """
     Authenticate text requests and share routing with the voice pipeline.
 
-    Text requests select their configured inference profile without speech
-    recognition or synthesis. The response contract remains unchanged.
+    The progressive transport preserves the ordinary JSON endpoint for existing clients.
     """
     # ──------------------------- Auth ──-------------------------
     token     = request.headers.get("X-Token", "")
@@ -1668,7 +1682,12 @@ async def chat_text(request: Request):
 
     # ──------------------------- Parse body ──-------------------------
     try:
-        body = await request.json()
+        payload = bytearray()
+        async for chunk in request.stream():
+            payload.extend(chunk)
+            if len(payload) > 80 << 10:
+                raise HTTPException(status_code=413, detail="Chat request exceeds its bound")
+        body = json.loads(payload)
     except (OSError, ValueError, TypeError, KeyError, requests.RequestException):
         raise HTTPException(status_code=400, detail="Invalid JSON body")
 
@@ -1677,9 +1696,17 @@ async def chat_text(request: Request):
     text = body.get("text", "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="Missing 'text' field")
+    try:
+        text_size = len(text.encode("utf-8"))
+    except UnicodeError as error:
+        raise HTTPException(status_code=400, detail="Chat text must contain valid Unicode") from error
+    if text_size > 65536:
+        raise HTTPException(status_code=400, detail="Chat text exceeds its bound")
 
     if body.get("room") is not None and not isinstance(body["room"], str):
         raise HTTPException(status_code=400, detail="Room must be a string")
+    if len(body.get("room") or "") > 128:
+        raise HTTPException(status_code=400, detail="Chat room exceeds its bound")
 
     # Override room if specified in the body
     if body.get("room") and body["room"] not in ("", "chat"):
@@ -1689,10 +1716,14 @@ async def chat_text(request: Request):
 
     logging.getLogger(__name__).info("Chat turn received", extra={"characters": len(text)})
 
-    try:
+    async def process():
         with text_chat():
-            result = await _dispatch(satellite["id"], _run_pipeline, text, satellite)
-        return result
+            return await _dispatch(satellite["id"], _run_pipeline, text, satellite)
+
+    if request.url.path == "/chat/stream":
+        return chat_response(process)
+    try:
+        return await process()
     except HTTPException:
         raise
     except (ImportError, OSError, RuntimeError, ValueError, TypeError, KeyError, sqlite3.Error, HTTPError, ResponseError, subprocess.SubprocessError) as e:
@@ -1701,9 +1732,13 @@ async def chat_text(request: Request):
 
 
 def _run_pipeline(user_text: str, satellite: dict) -> dict:
+    stream = current_stream()
+    if stream is not None:
+        stream.check()
     version = SEMANTIC_MEMORY.version()
     response = _run_pipeline_turn(user_text, satellite)
-    _record_learning_turn(satellite, response, version)
+    if stream is None or not stream.cancelled.is_set():
+        _record_learning_turn(satellite, response, version)
     return response
 
 
@@ -1763,6 +1798,7 @@ def _run_pipeline_turn(user_text: str, satellite: dict) -> dict:
                     _matched_eid, _matched_alias = _eid, _alias; break
         if _matched_eid:
             try:
+                chat_phase("tool")
                 from services.get_ha_state import run as _gs
                 _result = _gs(_matched_eid)
                 print(f"  ⚡ Bypass state : '{_matched_alias}' → {_matched_eid}")
@@ -1805,6 +1841,7 @@ def _run_pipeline_turn(user_text: str, satellite: dict) -> dict:
             if c in lower: city = c.capitalize(); break
         days = 2 if LANG.weather_tomorrow in lower else 3 if LANG.weather_day_after in lower else 1
         try:
+            chat_phase("tool")
             from services.get_weather import run as _gw
             result = _gw(city=city, days=days)
             print(f"  ⚡ Bypass weather : {city}")
@@ -1846,6 +1883,8 @@ def _run_pipeline_turn(user_text: str, satellite: dict) -> dict:
         try:
             category, reply_content, expect_reply = router_llm(user_text, satellite)
         except (ImportError, OSError, RuntimeError, ValueError, TypeError, KeyError, sqlite3.Error, HTTPError, ResponseError, subprocess.SubprocessError) as e:
+            if current_stream() is not None:
+                raise
             report_failure("Optional inference operation failed", e)
 
     if not reply_content:

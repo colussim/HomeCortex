@@ -233,6 +233,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/backups", s.handleCreateBackup)
 	mux.HandleFunc("POST /api/v1/backups/{name}/restore", s.handleRestoreBackup)
 	mux.HandleFunc("POST /api/v1/chat", s.handleChat)
+	mux.HandleFunc("POST /api/v1/chat/stream", s.handleChatStream)
 	mux.HandleFunc("POST /api/v1/chat/speech", s.handleChatSpeech)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown API endpoint")
@@ -490,6 +491,10 @@ func atomicWriteWithBackup(path string, content []byte, mode fs.FileMode) error 
 }
 
 func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
+	s.proxyChat(w, r, false)
+}
+
+func (s *server) proxyChat(w http.ResponseWriter, r *http.Request, progressive bool) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request")
@@ -503,7 +508,11 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "provide a nonempty text of at most 65536 bytes and a room of at most 128 bytes")
 		return
 	}
-	request, err := http.NewRequestWithContext(r.Context(), http.MethodPost, s.coreURL+"/chat", bytes.NewReader(body))
+	path := "/chat"
+	if progressive {
+		path += "/stream"
+	}
+	request, err := http.NewRequestWithContext(r.Context(), http.MethodPost, s.coreURL+path, bytes.NewReader(body))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -514,10 +523,14 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 	response, err := s.chatClient.Do(request)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		writeError(w, http.StatusBadGateway, "chat runtime is unavailable")
 		return
 	}
 	defer closeResource(response.Body)
+	if progressive {
+		relayChat(w, response)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(response.StatusCode)
 	_, _ = io.Copy(w, response.Body)

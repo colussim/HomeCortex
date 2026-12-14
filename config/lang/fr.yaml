@@ -844,3 +844,6 @@ semantic_memory:
 voice_input_filter:
   ignored_transcriptions:
   - Merci d'avoir regardé cette vidéo
+
+chat_conversation_instruction: >-
+  Utilise la conversation récente pour comprendre les relances courtes et les comparaisons. Accepte les corrections explicites et reprends le sujet corrigé dans les réponses suivantes. Si une action demandée ou sa cible est ambiguë, pose une question précise sans deviner ni exécuter cette action. Donne une réponse directe et concise puis développe si on te le demande. Distingue les hypothèses discutées des faits fournis par la personne. N’annonce aucun changement de mémoire ni aucune action accomplie sans le résultat du système responsable.
