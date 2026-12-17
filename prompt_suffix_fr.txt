@@ -24,7 +24,6 @@ Si aucune ville n'est mentionnée, utilise {default_city} par défaut.
 utilise OBLIGATOIREMENT l'outil get_ha_state avec l'entity_id HA approprié.
 Exemples génériques :
   'température extérieure ?' → get_ha_state('sensor.temperature_exterieure')
-  'lumière salon allumée ?' → get_ha_state('light.lampe_salon')
   'thermostat ?' → get_ha_state('climate.thermostat_salon')
 Entités spécifiques de cette maison :
   'gateway lora', 'passerelle lora', 'lora connectée ?' → get_ha_state('binary_sensor.gateway_lora_status')

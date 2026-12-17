@@ -54,7 +54,7 @@
           "properties": {
             "entity_id": {
               "type": "string",
-              "description": "Identifiant HA. Exemples : 'sensor.temperature_exterieure', 'light.lampe_salon', 'climate.thermostat'. Si inconnu, utiliser un nom approché — fuzzy match activé."
+              "description": "Utilise l’identifiant exact de l’entité Home Assistant. En cas d’ambiguïté, demande une précision. Ne devine jamais l’identifiant."
             }
           },
           "required": ["entity_id"]

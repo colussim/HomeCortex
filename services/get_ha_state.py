@@ -13,12 +13,14 @@ Uses the HA REST API: GET /api/states/<entity_id>
 """
 
 import os
-from difflib import get_close_matches
+import re
 from typing import TYPE_CHECKING
 
 import requests
 from dotenv import load_dotenv
 
+from services.diagnostics import report_failure
+from services.ha_confirmation import read_state_response
 from services.home_assistant_tls import request_options
 
 if TYPE_CHECKING:
@@ -77,97 +79,29 @@ def _binary_state_label(state: str) -> str:
 # ── Public interface ──────────────────────────────────────────────────────────
 
 def run(entity_id: str) -> str:
-    """
-    Reads the state of a HA entity and returns a natural language sentence.
-
-    Args:
-        entity_id : HA identifier (e.g. "sensor.temperature_exterieure")
-                    Can be an approximate name — fuzzy match enabled.
-
-    Returns:
-        str : sentence ready for TTS in the configured language
-    """
+    """Never substitute another device when a requested state is absent."""
     if not HA_TOKEN or not HA_URL:
         return _t("ha_unavailable")
-
-    headers = {
-        "Authorization": f"Bearer {HA_TOKEN}",
-        "Content-Type":  "application/json",
-    }
-
-    # Direct attempt
-    entity = _fetch_state(entity_id, headers)
-
-    # Fuzzy match if entity not found
+    entity = _fetch_state(entity_id, {"Authorization": f"Bearer {HA_TOKEN}"})
     if entity is None:
-        entity_id_matched = _fuzzy_find_entity(entity_id, headers)
-        if entity_id_matched:
-            entity = _fetch_state(entity_id_matched, headers)
-            if entity:
-                entity_id = entity_id_matched
-
-    if entity is None:
-        return _t("ha_entity_not_found", entity_id=entity_id)
-
+        return _t("ha_state_unverified")
     return _format_state(entity)
 
 
-# ── API calls ─────────────────────────────────────────────────────────────────
-
 def _fetch_state(entity_id: str, headers: dict) -> dict | None:
-    """Calls GET /api/states/<entity_id>. Returns dict or None."""
+    if not isinstance(entity_id, str) or not re.fullmatch(r"[a-z0-9_]+\.[a-z0-9_]+", entity_id):
+        return None
+    url = f"{HA_URL}/api/states/{entity_id}"
     try:
-        url = f"{HA_URL}/api/states/{entity_id}"
-        r = requests.get(
-            url,
-            headers=headers,
-            timeout=TIMEOUT,
+        with requests.get(
+            url, headers=headers, timeout=TIMEOUT, stream=True,
             **request_options(url, _KIRA.ha_ca_bundle if _KIRA else ""),
-        )
-        if r.status_code == 404:
-            return None
-        r.raise_for_status()
-        return r.json()
-    except (requests.RequestException, OSError, ValueError, TypeError):
+        ) as response:
+            return read_state_response(response, entity_id)
+    except (requests.RequestException, OSError, ValueError, TypeError, RecursionError) as error:
+        report_failure("Home Assistant state read failed", error)
         return None
 
-
-def _fuzzy_find_entity(name: str, headers: dict) -> str | None:
-    """
-    Lists all HA entities and finds the closest match to the given name.
-    Useful when the LLM passes "temperature_exterieure" instead of
-    "sensor.temperature_exterieure".
-    """
-    try:
-        url = f"{HA_URL}/api/states"
-        r = requests.get(url, headers=headers, timeout=TIMEOUT,
-                         **request_options(url, _KIRA.ha_ca_bundle if _KIRA else ""))
-        r.raise_for_status()
-        all_states = r.json()
-    except (requests.RequestException, OSError, ValueError, TypeError):
-        return None
-
-    entity_ids     = [s["entity_id"] for s in all_states]
-    friendly_names = {
-        s["entity_id"]: s.get("attributes", {}).get("friendly_name", "")
-        for s in all_states
-    }
-
-    name_lower = name.lower().replace(" ", "_")
-
-    matches = get_close_matches(name_lower, entity_ids, n=1, cutoff=0.5)
-    if matches:
-        return matches[0]
-
-    fname_index = {fn.lower(): eid for eid, fn in friendly_names.items() if fn}
-    matches = get_close_matches(name_lower, fname_index.keys(), n=1, cutoff=0.5)
-    if matches:
-        return fname_index[matches[0]]
-
-    return None
-
-
-# ── State formatting ──────────────────────────────────────────────────────────
 
 def _format_state(entity: dict) -> str:
     """
@@ -181,6 +115,11 @@ def _format_state(entity: dict) -> str:
     name      = attrs.get("friendly_name", entity_id.replace("_", " "))
     unit      = attrs.get("unit_of_measurement", "")
 
+    if not isinstance(state, str) or not state.strip() or state in ("unknown", "unavailable"):
+        return _t("sensor_unavailable_reply", name=name)
+    if domain in {"light", "switch", "input_boolean", "binary_sensor"} and state not in {"on", "off"}:
+        return _t("sensor_unavailable_reply", name=name)
+
     # ── Numeric sensor (temperature, humidity, CO2...) ────────────────────────
     if domain == "sensor":
         try:
@@ -193,14 +132,12 @@ def _format_state(entity: dict) -> str:
             else:
                 return _t("sensor_generic_reply", name=name, value=value, unit=unit_label)
         except ValueError:
-            if state in ("unavailable", "unknown"):
-                return _t("sensor_unavailable_reply", name=name)
             return _t("sensor_text_reply", name=name, state=state)
 
     # ── Lights ────────────────────────────────────────────────────────────────
     if domain == "light":
         brightness = attrs.get("brightness")
-        if brightness and state == "on":
+        if type(brightness) is int and 0 < brightness <= 255 and state == "on":
             pct = int(brightness / 255 * 100)
             return _t("light_brightness_reply", name=name, pct=pct)
         if state == "on":
@@ -264,7 +201,7 @@ def _format_state(entity: dict) -> str:
         is_mailbox = any(kw in name_lower_bs or kw in entity_id.lower()
                          for kw in mailbox_kw)
         if is_mailbox:
-            is_detected = state_lower in ("on", "true", "detected", "1")
+            is_detected = state_lower == "on"
             parcel_kw = (_LANG._d.get("parcel_keywords", []) if _LANG and hasattr(_LANG, "_d")
                          else ["parcel"])
             if any(kw in name_lower_bs or kw in entity_id.lower()
@@ -282,7 +219,7 @@ def _format_state(entity: dict) -> str:
                    for kw in ["gateway", "lora", "router", "network", "status"])
         )
         if is_conn:
-            if state_lower in ("on", "online", "connected", "true"):
+            if state_lower == "on":
                 return _t("connectivity_on", name=name)
             return _t("connectivity_off", name=name)
 

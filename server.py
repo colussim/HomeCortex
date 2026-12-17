@@ -35,9 +35,14 @@ from services.conversation_context import ConversationContext
 from services.conversation_memory import ConversationMemory
 from services.diagnostics import report_failure
 from services.explicit_memory import ExplicitMemoryCapacityError, MemoryCommands
-from services.ha_confirmation import confirm_states, conversation_action_result
+from services.ha_confirmation import (
+    confirm_states,
+    conversation_action_result,
+    read_state_response,
+)
 from services.home_assistant_tls import request_options as ha_request_options
 from services.home_command_routing import HomeCommandRouting
+from services.home_state_routing import state_targets
 from services.inference_profile import is_text_chat, spoken_summary, text_chat
 from services.inference_progress import notify_inference_started
 from services.information_routing import requires_search
@@ -208,7 +213,6 @@ WHISPER_HINT       = load_whisper_hint()        # For Whisper (minimal, anti-hal
 SATELLITES_TABLE, HA_ROOMS = load_satellites_config()
 HA_ENTITIES = load_ha_entities()
 
-# Map friendly_name → entity_id
 try:
     from services.ha_entities_loader import get_entity_id_map as _get_map
     HA_ENTITY_ID_MAP = _get_map()
@@ -587,15 +591,10 @@ def _ha_observed_state(entity_id: str, timeout: float) -> str | None:
             url, headers={"Authorization": f"Bearer {HA_TOKEN}"}, timeout=timeout,
             stream=True, **ha_request_options(url, KIRA.ha_ca_bundle),
         ) as response:
-            if response.status_code != 200:
-                return None
-            body = response.raw.read(65537, decode_content=True)
-            if len(body) > 65536:
-                return None
-            data = json.loads(body)
-            if isinstance(data, dict) and data.get("entity_id") == entity_id and data.get("state") in {"on", "off"}:
+            data = read_state_response(response, entity_id)
+            if data and data.get("state") in ("on", "off"):
                 return data["state"]
-    except (requests.RequestException, OSError, ValueError, TypeError):
+    except (requests.RequestException, OSError, ValueError, TypeError, RecursionError):
         logging.getLogger(__name__).warning("Home Assistant state confirmation failed")
     return None
 
@@ -1099,6 +1098,33 @@ def _explicit_memory_response(user_text: str, satellite: dict) -> dict | None:
     return response
 
 
+def _device_state_response(text: str, satellite: dict) -> dict | None:
+    targets = state_targets(
+        text, LANG._d, HOME_COMMAND_ROUTING, HA_ENTITY_ID_MAP, HA_ALIAS_MAP, ROOM_LIGHT_GROUPS,
+    )
+    if targets is None:
+        return None
+    policy = LANG._d["device_state"]
+    reply = policy["clarify"]
+    if targets:
+        from services.get_ha_state import run
+
+        chat_phase("tool")
+        try:
+            reply = " ".join(run(entity_id) for entity_id in targets)
+        except (OSError, ValueError, TypeError, KeyError, requests.RequestException) as error:
+            report_failure("Device state verification failed", error)
+            reply = LANG._d["ha_state_unverified"]
+    stream = current_stream()
+    if stream is not None:
+        stream.check()
+    identity = satellite["id"]
+    push_memory(identity, "user", text)
+    push_memory(identity, "assistant", reply)
+    memory.save_exchange(identity, text, reply)
+    return _make_response(text, satellite["room"], reply, "no_action", "SPEECH", not targets, satellite)
+
+
 def _natural_memory_response(user_text: str, satellite: dict) -> dict | None:
     policy = MemoryPolicy.from_config(KIRA._d)
     identity = satellite["id"]
@@ -1237,75 +1263,14 @@ def _process_audio_turn(audio_data: bytes, satellite: dict) -> dict:
             satellite["speaker"]            = _speaker_name
             satellite["speaker_confidence"] = _speaker_conf
 
+        state = _device_state_response(user_text, satellite)
+        if state is not None:
+            return state
         natural = _natural_memory_response(user_text, satellite)
         if natural is not None:
             return natural
 
-        # ------------------------- Bypass LLM : sensors and device states via alias -------------------------
         lower_pre = user_text.lower()
-        is_sensor_q = (any(kw in lower_pre for kw in LANG.sensor_question_keywords)
-                       and any(q in lower_pre for q in LANG.sensor_question_markers))
-        is_state_q  = any(kw in lower_pre for kw in LANG.state_question_keywords)
-
-        # Direct detection: known alias + question marker
-        # Covers "I have mail?", "Is there a package?", "Mail?""
-        if (not is_sensor_q and not is_state_q and HA_ALIAS_MAP
-                and any(q in lower_pre for q in LANG.question_markers)):
-            _lower_clean = LANG.normalize_text(lower_pre)
-            for _alias in sorted(HA_ALIAS_MAP.keys(), key=len, reverse=True):
-                if (_alias in lower_pre or _alias in _lower_clean) and len(_alias) > 2:
-                    _eid = HA_ALIAS_MAP[_alias]
-                    if _eid.startswith(("sensor.", "binary_sensor.")):
-                        is_sensor_q = True
-                        break
-
-        if (is_sensor_q or is_state_q) and HA_ALIAS_MAP:
-            _matched_eid   = None
-            _matched_alias = None
-            # Normalize before lookup:
-            # 1. Synonyms: "lumière" → "lampe"
-            # 2. Remove articles: "la lampe" → "lampe", "le volet" → "volet"
-            lower_normalized = LANG.normalize_text(lower_pre)
-            lower_no_article = lower_normalized
-
-            for _alias in sorted(HA_ALIAS_MAP.keys(), key=len, reverse=True):
-                if (_alias in lower_pre
-                        or _alias in lower_normalized
-                        or _alias in lower_no_article):
-                    _eid = HA_ALIAS_MAP[_alias]
-                    if is_sensor_q and _eid.startswith(("sensor.", "binary_sensor.")) or is_state_q and not _eid.startswith("sensor."):
-                        _matched_eid, _matched_alias = _eid, _alias; break
-            if _matched_eid:
-                try:
-                    from services.get_ha_state import run as _gs
-                    _result = _gs(_matched_eid)
-                    _qtype  = "capteur" if is_sensor_q else "état"
-                    print(f"  ⚡ Bypass {_qtype} : '{_matched_alias}' → {_matched_eid}")
-                    _sat_id = satellite["id"]
-                    push_memory(_sat_id, "user", user_text)
-                    push_memory(_sat_id, "assistant", _result)
-                    memory.save_exchange(_sat_id, user_text, _result)
-                    memory.track_query(user_text, extra={"room": satellite.get("room", "")})
-                    print(f"  ⏱ TOTAL /transcribe : {_time.time()-_t_start:.2f}s")
-                    # Retourner directement — pas besoin de router_llm
-                    reply_content = personalize(_result, satellite)
-                    expect_reply  = False
-                    ha_ack        = "no_action"
-                    category      = "SPEECH"
-                    tts_available = tts_backend.backend_name() != "none"
-                    return {
-                        "status":        "success",
-                        "heard":         user_text,
-                        "room":          satellite["room"],
-                        "reply":         reply_content,
-                        "ha_ack":        ha_ack,
-                        "category":      category,
-                        "expect_reply":  expect_reply,
-                        "tts_available": tts_available,
-                    }
-                except (OSError, ValueError, TypeError, KeyError, requests.RequestException) as _e:
-                    print(f"  Bypass état erreur : {_e}")
-
         # ------------------------ Bypass time and date -------------------------
         # MUST be before is_state_words because "est-il" in "heure est-il" breaks the regex
         if any(kw in lower_pre for kw in LANG.time_keywords):
@@ -1758,6 +1723,10 @@ def _run_pipeline_turn(user_text: str, satellite: dict) -> dict:
     explicit = _explicit_memory_response(user_text, satellite)
     if explicit is not None:
         return explicit
+    state = _device_state_response(user_text, satellite)
+    if state is not None:
+        memory.track_query(user_text, extra={"room": room})
+        return state
     natural = _natural_memory_response(user_text, satellite)
     if natural is not None:
         return natural
@@ -1766,51 +1735,6 @@ def _run_pipeline_turn(user_text: str, satellite: dict) -> dict:
         return quick
 
     memory.track_query(user_text, extra={"room": room})
-
-    # ──------------------------- Bypass : sensors and device status ──-------------------------
-    is_sensor_q = (any(kw in lower for kw in LANG.sensor_question_keywords)
-                   and any(q in lower for q in LANG.sensor_question_markers))
-    is_state_q  = any(kw in lower for kw in LANG.state_question_keywords)
-
-    # Direct detection by alias + question
-    # "j'ai du courrier ?" → "courrier" in HA_ALIAS_MAP → binary_sensor
-    # Works for any sensor/detector alias
-    is_question = any(q in lower for q in LANG.question_markers)
-
-    if is_question and HA_ALIAS_MAP and not is_sensor_q and not is_state_q:
-        # Search if a known alias is in the question
-        for _alias in sorted(HA_ALIAS_MAP.keys(), key=len, reverse=True):
-            if _alias in lower and len(_alias) > 3:
-                _eid = HA_ALIAS_MAP[_alias]
-                # Activate for sensors and binary_sensors only
-                if _eid.startswith(("sensor.", "binary_sensor.")):
-                    is_sensor_q = True
-                    break
-
-    if (is_sensor_q or is_state_q) and HA_ALIAS_MAP:
-        lower_normalized = LANG.normalize_text(lower)
-        lower_no_article = lower_normalized
-        _matched_eid = _matched_alias = None
-        for _alias in sorted(HA_ALIAS_MAP.keys(), key=len, reverse=True):
-            if _alias in lower or _alias in lower_normalized or _alias in lower_no_article:
-                _eid = HA_ALIAS_MAP[_alias]
-                if is_sensor_q and _eid.startswith(("sensor.", "binary_sensor.")) or is_state_q and not _eid.startswith(("sensor.", "binary_sensor.")):
-                    _matched_eid, _matched_alias = _eid, _alias; break
-        if _matched_eid:
-            try:
-                chat_phase("tool")
-                from services.get_ha_state import run as _gs
-                _result = _gs(_matched_eid)
-                print(f"  ⚡ Bypass state : '{_matched_alias}' → {_matched_eid}")
-                push_memory(sat_id, "user", user_text)
-                push_memory(sat_id, "assistant", _result)
-                memory.save_exchange(sat_id, user_text, _result)
-                print(f"  ⏱ /chat total : {_time.time()-_t_start:.2f}s")
-                return _make_response(user_text, room, _result, "no_action", "SPEECH", False, satellite=satellite)
-            except (OSError, ValueError, TypeError, KeyError, requests.RequestException) as _e:
-                print(f"  ⚡ Bypass error state : {_e}")
-
-
 
     # ------------------------ Bypass : time and date -------------------------
     if any(kw in lower for kw in LANG.time_keywords):

@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING
 import requests
 from dotenv import load_dotenv
 
+from services.diagnostics import report_failure
 from services.home_assistant_tls import request_options
 
 if TYPE_CHECKING:
@@ -292,14 +293,8 @@ def _save_cache(entities: list[str], file_path: str):
         print(f"   Cache save error: {e}")
 
 
-def get_entity_id_map() -> dict[str, str]:
-    """
-    Returns a dict friendly_name → entity_id for precise commands.
-    Useful for constructing direct HA calls without going through /conversation/process.
-
-    Returns:
-        dict: {"Lampe Salon": "light.lampe_salon", "Volet Chambre": "cover.volet_chambre", ...}
-    """
+def get_entity_id_map() -> dict[str, set[str]]:
+    """Retain duplicate display names so a state request cannot select by registry order."""
     if not HA_TOKEN or not HA_URL:
         return {}
 
@@ -309,29 +304,33 @@ def get_entity_id_map() -> dict[str, str]:
             "Content-Type":  "application/json",
         }
         url = f"{HA_URL}/api/states"
-        r = requests.get(url, headers=headers, timeout=TIMEOUT,
-                         **request_options(url, _KIRA.ha_ca_bundle if _KIRA else ""))
-        r.raise_for_status()
-        all_states = r.json()
-
-        mapping = {}
+        with requests.get(
+            url, headers=headers, timeout=TIMEOUT, stream=True,
+            **request_options(url, _KIRA.ha_ca_bundle if _KIRA else ""),
+        ) as response:
+            if response.status_code != 200:
+                return {}
+            limit = 16 << 20
+            body = response.raw.read(limit + 1, decode_content=True)
+            if len(body) > limit:
+                raise ValueError("Home Assistant inventory exceeds the size limit")
+            all_states = json.loads(body)
+        if not isinstance(all_states, list):
+            raise TypeError("Invalid Home Assistant inventory")
+        mapping: dict[str, set[str]] = {}
         for state in all_states:
-            entity_id = state.get("entity_id", "")
-            domain    = entity_id.split(".")[0] if "." in entity_id else ""
-            if domain not in DOMAINS:
+            if not isinstance(state, dict) or not isinstance(state.get("attributes", {}), dict):
                 continue
-            attrs   = state.get("attributes", {})
-            friendly = attrs.get("friendly_name", "").strip()
-            if friendly:
-                mapping[friendly.lower()] = entity_id
-            for alias in attrs.get("aliases", []):
-                if alias.strip():
-                    mapping[alias.strip().lower()] = entity_id
-
+            entity_id = state.get("entity_id")
+            if not isinstance(entity_id, str) or entity_id.partition(".")[0] not in DOMAINS:
+                continue
+            friendly = state.get("attributes", {}).get("friendly_name")
+            if isinstance(friendly, str) and friendly.strip():
+                mapping.setdefault(friendly.strip().lower(), set()).add(entity_id)
         return mapping
 
-    except (requests.RequestException, OSError, ValueError, TypeError, KeyError) as e:
-        print(f"⚠️  entity_id_map erreur : {e}")
+    except (requests.RequestException, OSError, ValueError, TypeError, RecursionError) as error:
+        report_failure("Home Assistant inventory read failed", error)
         return {}
 
 

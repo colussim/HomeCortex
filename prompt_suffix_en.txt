@@ -24,7 +24,6 @@ HOME STATE: For any question about the state of a device or sensor
 ALWAYS use the get_ha_state tool with the appropriate HA entity_id.
 Generic examples:
   'outside temperature?' → get_ha_state('sensor.temperature_exterieure')
-  'is the living room light on?' → get_ha_state('light.lampe_salon')
   'thermostat?' → get_ha_state('climate.thermostat_salon')
 Specific entities in this home:
   'lora gateway', 'lora connected?' → get_ha_state('binary_sensor.gateway_lora_status')

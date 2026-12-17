@@ -54,7 +54,7 @@
           "properties": {
             "entity_id": {
               "type": "string",
-              "description": "Home Assistant entity ID. Examples: 'sensor.temperature_exterieure', 'light.lampe_salon', 'climate.thermostat'. If unknown, use an approximate name — fuzzy match enabled."
+              "description": "Use the exact Home Assistant entity ID. Ask for clarification if the device is ambiguous. Never guess an ID."
             }
           },
           "required": ["entity_id"]

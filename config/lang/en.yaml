@@ -705,3 +705,14 @@ voice_input_filter:
 
 chat_conversation_instruction: >-
   Use the recent conversation to resolve short followup questions and comparisons. Accept explicit corrections and use the corrected subject in later answers. If a requested action or its target is ambiguous, ask one focused clarification and do not guess or execute it. Give a direct concise answer first and expand when asked. Keep hypothetical discussion separate from user facts. Never claim a memory change or completed action without the responsible system result.
+
+device_state:
+  advice: ["in your opinion", "should i", "should we", "what if", "is it better", "explain"]
+  requests: ["state of", "status of", "current state", "current status", "check if", "check whether"]
+  predicates: ["on", "off", open, closed, connected, disconnected, active, enabled, disabled, locked, unlocked, running, online, offline]
+  fillers: [what, "what s", is, are, it, currently, now, still, "right now", "tell me", "give me", "in", "of", "for", "or", "if", "there"]
+  articles: [the, a, an, my]
+  devices: [door, window, lock, sensor, thermostat, switch, garage, fan, television, router, alarm]
+  measurements: [temperature, humidity, co2, consumption]
+  clarify: "What is the exact device name in Home Assistant?"
+ha_state_unverified: "I could not verify that state in Home Assistant."

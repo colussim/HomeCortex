@@ -4,13 +4,14 @@
 """Verify endpoint rejection and certificate options across Home Assistant readers."""
 
 import importlib.util
+import json
 import os
 import sys
 import tempfile
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, patch
 
 from services.home_assistant_tls import request_options
 
@@ -42,7 +43,8 @@ class HomeAssistantTLSOptionsTests(unittest.TestCase):
             ca.write_text("Synthetic public certificate fixture")
             for filename in ("get_ha_state.py", "ha_entities_loader.py"):
                 with self.subTest(filename=filename):
-                    transport = Mock()
+                    transport = MagicMock()
+                    transport.RequestException = RuntimeError
                     response = transport.get.return_value
                     response.status_code = 200
                     response.json.return_value = {
@@ -63,13 +65,26 @@ class HomeAssistantTLSOptionsTests(unittest.TestCase):
                     ):
                         spec.loader.exec_module(module)
                     if filename == "get_ha_state.py":
-                        module._fetch_state("light.synthetic", {})
-                        response.json.return_value = [response.json.return_value]
-                        module._fuzzy_find_entity("synthetic", {})
+                        response.__enter__.return_value = response
+                        response.raw.read.return_value = json.dumps(response.json.return_value).encode()
+                        self.assertEqual(module._fetch_state("light.synthetic", {})["state"], "on")
+                        response.status_code = 404
+                        self.assertIsNone(module._fetch_state("light.synthetic", {}))
                     else:
                         response.json.return_value = [response.json.return_value]
                         module._fetch_from_ha()
-                        module.get_entity_id_map()
+                        response.json.return_value.append({
+                            "entity_id": "switch.synthetic", "attributes": {"friendly_name": "Pilot"},
+                        })
+                        response.__enter__.return_value = response
+                        response.raw.read.return_value = json.dumps([
+                            *response.json.return_value, None, {}, {"entity_id": "other.synthetic"},
+                        ]).encode()
+                        self.assertEqual(module.get_entity_id_map(), {"pilot": {"light.synthetic", "switch.synthetic"}})
+                        response.raw.read.return_value = b"{}"
+                        self.assertEqual(module.get_entity_id_map(), {})
+                        response.status_code = 503
+                        self.assertEqual(module.get_entity_id_map(), {})
                         module.get_room_entity_map()
                     for call in transport.get.call_args_list:
                         self.assertEqual(call.kwargs["verify"], str(ca))

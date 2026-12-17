@@ -3,9 +3,29 @@
 # SPDX-License-Identifier: MIT
 """Require observed state rather than an accepted service request."""
 
+import json
 import re
 import time
 from collections.abc import Callable, Sequence
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from requests import Response
+
+
+def read_state_response(response: Response, entity_id: str) -> dict | None:
+    if response.status_code != 200:
+        return None
+    body = response.raw.read(65537, decode_content=True)
+    if len(body) > 65536:
+        return None
+    data = json.loads(body)
+    if not isinstance(data, dict) or data.get("entity_id") != entity_id:
+        return None
+    attrs = data.get("attributes", {})
+    if not isinstance(attrs, dict) or not isinstance(attrs.get("friendly_name", ""), str):
+        return None
+    return data
 
 
 def confirm_states(

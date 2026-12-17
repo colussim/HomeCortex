@@ -153,6 +153,20 @@ Personalize the private `prompt_fr.txt` and `prompt_en.txt` before activation.
 The supplied templates contain anonymous owner and family placeholders that the
 model can repeat literally. Keep personal details outside the published source.
 
+Device status questions in text chat and voice share a direct Home Assistant
+reader. French accents, apostrophes and case do not affect matching. A unique
+display name from the startup inventory takes precedence over a room command
+group and older aliases. A selected group reports each member separately.
+Recognized status questions bypass model answers and answer reuse. Ambiguous
+targets prompt for clarification. Failed or unavailable readings never imply
+that a device is off. Restart the core after renaming devices or changing aliases.
+
+Upgrade the Python core together with both language resources, tool descriptions
+and prompt suffixes. Merge the new `device_state` and `ha_state_unverified`
+keys into private language files and retain household overrides. Remove obsolete
+example entity IDs from private tool descriptions and prompt suffixes. The
+state reader requires an exact Home Assistant identifier.
+
 Named and grouped light commands confirm the expected Home Assistant state
 before returning a completed acknowledgement. A bounded state readback never
 replays the service request. If the request was accepted but its result remains

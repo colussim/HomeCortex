@@ -841,6 +841,43 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
             path, headers={"X-Token": "synthetic_one"}, **arguments,
         )
 
+    async def test_state_questions_read_each_turn_before_inference_or_reuse(self):
+        self.server.HA_ENTITY_ID_MAP = {"lampe salon": {"switch.main"}}
+        self.server.HA_ALIAS_MAP = {"lampe salon": "light.stale", "lampe": "switch.other"}
+        self.server.ROOM_LIGHT_GROUPS = {"lampe salon": ["switch.main", "light.tree"]}
+        self.server.KIRA._d.setdefault("conversation", {})["response_reuse_enabled"] = True
+        reader = Mock(side_effect=["First reading", "Second reading", OSError(), "Final reading"])
+        with patch.dict(sys.modules, {"services.get_ha_state": types.SimpleNamespace(run=reader)}):
+            for path, question, expected in (
+                ("/chat", "Quel est l'etat de la Lampe Salon ?", "First reading"),
+                ("/chat", "Quel est l'etat de la Lampe Salon ?", "Second reading"),
+                ("/transcribe", "La lumière du salon est-elle allumée ?", self.server.LANG._d["ha_state_unverified"]),
+            ):
+                result = (await self.post_turn(path, question)).json()
+                self.assertEqual(result["reply"], expected)
+                self.assertEqual(result["ha_ack"], "no_action")
+            response = await self.post_turn("/chat/stream", "QUEL EST L’ÉTAT DE LA LAMPE SALON ?")
+            events = [json.loads(line) for line in response.text.splitlines()]
+            self.assertIn({"type": "status", "phase": "tool"}, events)
+            self.assertEqual(events[-1]["result"]["reply"], "Final reading")
+            result = (await self.post_turn("/chat", "Quel est l'état de la lampe inconnue ?")).json()
+            self.assertTrue(result["expect_reply"])
+            self.assertEqual(result["reply"], self.server.LANG._d["device_state"]["clarify"])
+        self.assertEqual([c.args for c in reader.call_args_list], [("switch.main",)] * 4)
+        self.server.memory.get_reusable_answer.assert_not_called()
+        self.server.llm.chat.assert_not_called()
+        self.server.llm.chat_stream.assert_not_called()
+        self.server.ask_home_assistant.assert_not_called()
+
+    async def test_group_state_preserves_distinct_answers(self):
+        self.server.ROOM_LIGHT_GROUPS = {"lampes salon": ["switch.main", "light.tree"]}
+        reader = Mock(side_effect=["Main is on.", "Tree is off."])
+        with patch.dict(sys.modules, {"services.get_ha_state": types.SimpleNamespace(run=reader)}):
+            response = await self.post_turn("/transcribe", "Les lampes du salon sont-elles allumées ?")
+        self.assertEqual(response.json()["reply"], "Main is on. Tree is off.")
+        self.assertEqual([c.args for c in reader.call_args_list], [("switch.main",), ("light.tree",)])
+        self.server.ask_home_assistant.assert_not_called()
+
     async def test_ten_pilot_uses_in_both_languages_and_transports(self):
         from services.config_loader import LangConfig
         from services.home_command_routing import HomeCommandRouting

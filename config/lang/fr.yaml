@@ -847,3 +847,14 @@ voice_input_filter:
 
 chat_conversation_instruction: >-
   Utilise la conversation récente pour comprendre les relances courtes et les comparaisons. Accepte les corrections explicites et reprends le sujet corrigé dans les réponses suivantes. Si une action demandée ou sa cible est ambiguë, pose une question précise sans deviner ni exécuter cette action. Donne une réponse directe et concise puis développe si on te le demande. Distingue les hypothèses discutées des faits fournis par la personne. N’annonce aucun changement de mémoire ni aucune action accomplie sans le résultat du système responsable.
+
+device_state:
+  advice: ["à ton avis", "faut il", "devrait on", "est il préférable", "conseille", "explique"]
+  requests: ["état", "statut", "vérifie si", "vérifier si", "contrôle si"]
+  predicates: [allumé, allumée, allumés, allumées, éteint, éteinte, éteints, éteintes, ouvert, ouverte, ouverts, ouvertes, fermé, fermée, fermés, fermées, connecté, connectée, actif, active, activé, activée, verrouillé, verrouillée, déverrouillé, déverrouillée, "en marche", "en ligne", fonctionne, marche, branché, branchée, débranché, débranchée]
+  fillers: [vérifie, vérifier, "me confirmer", "confirme moi", "me dire", quel, quelle, quels, quelles, "est ce que", est, sont, il, elle, ils, elles, actuel, actuelle, actuellement, maintenant, encore, toujours, bien, "ou pas", "ou", "en ce moment", "en train de", "est ce", "qu", "tu peux", "tu sais", "sais tu", "dis moi", "donne moi", "me donner", "si", "y a", ai, je, "j", "dans", "pour", "que", "de", "à", "au", "aux"]
+  articles: [le, la, les, un, une, du, de, des, l, d, mon, ma, mes]
+  devices: [porte, fenêtre, serrure, capteur, détecteur, thermostat, interrupteur, portail, garage, ventilateur, télévision, routeur, alarme]
+  measurements: [température, humidité, co2, consommation]
+  clarify: "Quel est le nom exact de l’équipement dans Home Assistant ?"
+ha_state_unverified: "Je n’ai pas pu vérifier cet état dans Home Assistant."
