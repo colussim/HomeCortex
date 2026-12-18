@@ -1294,3 +1294,15 @@ HomeCortex remains actively developed and continuously evolving across both soft
 - [Coqui TTS](https://github.com/coqui-ai/TTS) — open-source TTS + voice cloning
 - [Open-Meteo](https://open-meteo.com) — free weather API
 - [ESP-SR](https://github.com/espressif/esp-sr) — ESP32 speech recognition
+
+### Independent chat threads
+
+A registered nonzero chat client can submit a bounded history with a new
+message through `POST /chat/thread/stream` or `POST /chat/thread/voice`.
+Kira Chat supplies the last ten complete exchanges of the selected thread
+within 64 KiB. Core derives the memory owner from the authenticated client.
+Facts, saved notes and learned habits follow the existing memory policy.
+Thread turns bypass the ordinary channel transcript and answer cache.
+Removing a conversation in Kira Chat leaves saved memories intact.
+Existing diagnostic and satellite routes keep their original behavior.
+Upgrade Core before deploying a gateway that uses these routes.

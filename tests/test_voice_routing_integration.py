@@ -1265,6 +1265,78 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(completed.json()["reply"], "Synthetic analysis")
         self.server.ask_home_assistant.assert_called_once()
 
+    async def test_thread_turns_share_facts_without_channel_history_or_reuse(self):
+        import base64
+
+        s = self.server
+        s.SATELLITES_TABLE["synthetic_one"]["is_chat"] = True
+        headers = {"X-Token": "synthetic_one"}
+        s.memory.build_memory_context.return_value = "Global example"
+        s.memory.get_history.return_value = [{"role": "user", "content": "Other chat"}]
+        s.KIRA._d.setdefault("conversation", {})["response_reuse_enabled"] = True
+        s.stt.transcribe.return_value = "Explique le fonctionnement du système solaire"
+        s._chat_llm = Mock(return_value={"content": "Example answer"})
+        prior = {"text": "Question A", "reply": "Response A"}
+        first = "b220ae51-7e58-4d86-9114-922a85bd0176"
+        for name, history, mode in [(first, [prior], "stream"), ("legacy", [], "voice"), (first, [prior], "voice")]:
+            payload = {"conversation": name, "history": history}
+            if mode == "stream":
+                payload["text"] = s.stt.transcribe.return_value
+            else:
+                payload["audio"] = base64.b64encode(b"RIFF0000WAVE" + bytes(6500)).decode()
+            result = await self.client.post("/chat/thread/" + mode, headers=headers, json=payload)
+            self.assertEqual(result.status_code, 200)
+            self.assertIn("Example answer", result.text)
+            messages = s._chat_llm.call_args.args[0]
+            self.assertEqual("Question A" in str(messages), bool(history))
+            self.assertIn("Global example", str(messages))
+            self.assertNotIn("Other chat", str(messages))
+            s.memory.build_memory_context.assert_called_with(-1001)
+        s.memory.save_exchange.assert_not_called()
+        s.memory.get_history.assert_not_called()
+        s.memory.get_reusable_answer.assert_not_called()
+        self.assertEqual(s._chat_llm.call_count, 3)
+        await self.post_turn("/chat", s.stt.transcribe.return_value)
+        s.memory.get_history.assert_called_once()
+
+    async def test_thread_validation_precedes_inference(self):
+        s = self.server
+        headers = {"X-Token": "synthetic_one"}
+        path = "/chat/thread/stream"
+        body = {"conversation": "legacy", "history": [], "text": "example"}
+        self.assertEqual((await self.client.post(path, headers=headers, json=body)).status_code, 403)
+        s.SATELLITES_TABLE["synthetic_one"]["is_chat"] = True
+        for change in (
+            {"conversation": "../other"}, {"history": None}, {"history": [{}] * 11},
+            {"history": [{"role": "system", "content": "spoof"}]}, {"text": ""},
+            {"history": [{"text": "q", "reply": "a" * 65536}]}, {"identity": 0},
+        ):
+            result = await self.client.post(path, headers=headers, json=body | change)
+            self.assertEqual(result.status_code, 400)
+        for audio in ["!", "YQ=="]:
+            result = await self.client.post("/chat/thread/voice", headers=headers, json={
+                "history": [], "conversation": "legacy", "audio": audio,
+            })
+            self.assertEqual(result.status_code, 400)
+        result = await self.client.post(path, headers=headers, content=bytes(530000))
+        self.assertEqual(result.status_code, 413)
+        s.stt.transcribe.assert_not_called()
+        s.llm.chat.assert_not_called()
+
+    async def test_learning_evidence_and_clarification_are_thread_local(self):
+        s = self.server
+        a, b = (-1001, "a"), (-1001, "b")
+        semantic = s.SEMANTIC_MEMORY
+        semantic.record(a, "first", "answer", semantic.version())
+        self.assertEqual(len(semantic.prepare(a, "next", "", {}, {}).turns), 3)
+        self.assertEqual(len(semantic.prepare(b, "next", "", {}, {}).turns), 1)
+        self.assertTrue(s.NATURAL_MEMORY.defer(a, "example"))
+        s.NATURAL_MEMORY.observe("Alex", b, "", {}, {"alex": "Alex"})
+        self.assertFalse(s.NATURAL_MEMORY.subject(a))
+        self.assertEqual(s.NATURAL_MEMORY.subject(b), "Alex")
+        semantic.invalidate([-1001], lambda: None)
+        self.assertEqual(len(semantic.prepare(a, "next", "", {}, {}).turns), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

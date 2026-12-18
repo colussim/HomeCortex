@@ -12,6 +12,7 @@ from typing import TypeVar
 
 from services.natural_memory import Assertion
 from services.quick_replies import normalize
+from services.thread_context import Scope, owner
 
 _T = TypeVar("_T")
 
@@ -182,7 +183,7 @@ class SemanticMemory:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._version = 0
-        self._recent: dict[int, tuple[float, tuple[dict[str, str], ...]]] = {}
+        self._recent: dict[Scope, tuple[float, tuple[dict[str, str], ...]]] = {}
 
     def version(self) -> int:
         with self._lock:
@@ -190,7 +191,7 @@ class SemanticMemory:
 
     def prepare(
         self,
-        identity: int,
+        identity: Scope,
         text: str,
         speaker: str,
         names: Mapping[str, str],
@@ -238,7 +239,7 @@ class SemanticMemory:
             key: item for key, item in self._recent.items() if now - item[0] < 900
         }
 
-    def record(self, identity: int, text: str, reply: str, version: int) -> None:
+    def record(self, identity: Scope, text: str, reply: str, version: int) -> None:
         with self._lock:
             self._expire()
             if (
@@ -266,6 +267,5 @@ class SemanticMemory:
         with self._lock:
             result = operation()
             self._version += 1
-            for identity in identities:
-                self._recent.pop(identity, None)
+            self._recent = {key: value for key, value in self._recent.items() if owner(key) not in identities}
             return result

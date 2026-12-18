@@ -23,7 +23,7 @@ import requests
 import uvicorn
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from httpx import HTTPError
 from ollama import ResponseError
 
@@ -57,9 +57,11 @@ from services.request_scheduler import (
 from services.semantic_memory import SelectedMemory, SemanticMemory, select_evidence
 from services.spoken_response import spoken_text
 from services.stage_timing import observation, record_model, timed
+from services.thread_context import current_thread, scope
 from services.voice_input_filter import VoiceInputFilter
 from transport.chat_response import chat_response
 from transport.inference_response import inference_response
+from transport.thread_request import read_thread
 
 # ------------------------- Centralized YAML configuration ------------------------- 
 # Loaded before all everything else — provides KIRA, LANG, PERSONAS, PHONETIC, ROOM_GROUPS
@@ -288,11 +290,20 @@ if HA_ENTITIES:
 MEMORY_SIZE = 10   # Number of turns retained (user + assistant)
 
 def get_memory(satellite_id: int) -> deque:
-    return CONVERSATION_MEMORY.get(satellite_id)
+    thread = current_thread.get()
+    return deque(thread.history) if thread else CONVERSATION_MEMORY.get(satellite_id)
 
 
-def push_memory(satellite_id: int, role: str, content: str):
-    CONVERSATION_MEMORY.append(satellite_id, role, content)
+def push_memory(satellite_id: int, role: str, content: str) -> None:
+    if current_thread.get() is None:
+        CONVERSATION_MEMORY.append(satellite_id, role, content)
+
+
+def _save_exchange(identity: int, text: str, reply: str) -> None:
+    if current_thread.get() is None:
+        push_memory(identity, "user", text)
+        push_memory(identity, "assistant", reply)
+        memory.save_exchange(identity, text, reply)
 
 
 CONVERSATION_MEMORY = ConversationMemory(memory, max_turns=MEMORY_SIZE)
@@ -406,7 +417,7 @@ app = FastAPI(lifespan=_lifespan)
 
 @app.middleware("http")
 async def measure_processing_stages(request: Request, call_next):
-    if request.url.path not in {"/transcribe", "/chat", "/chat/stream", "/tts"}:
+    if request.url.path not in {"/transcribe", "/chat", "/chat/stream", "/chat/thread/stream", "/chat/thread/voice", "/tts"}:
         return await call_next(request)
     with observation() as timings:
         response = await call_next(request)
@@ -855,9 +866,7 @@ def router_llm(user_text: str, satellite: dict) -> tuple[str, str, bool]:
     )
     if known_reply:
         print("  ⚡ Bypass known person: deterministic local response")
-        push_memory(sat_id, "user", user_text)
-        push_memory(sat_id, "assistant", known_reply)
-        memory.save_exchange(sat_id, user_text, known_reply)
+        _save_exchange(sat_id, user_text, known_reply)
         return "SPEECH", known_reply, False
 
     history = list(get_memory(sat_id))
@@ -866,7 +875,7 @@ def router_llm(user_text: str, satellite: dict) -> tuple[str, str, bool]:
     key = None
     search_required = "web_search" in SERVICES_DYNAMIQUES and requires_search(user_text, LANG._d)
     protected = [*PERSONAS.family_names, *HA_ALIAS_MAP, *HA_ROOMS, *HOME_COMMAND_ROUTING.actions]
-    if KIRA.response_reuse_enabled and not search_required and reuse.eligible(user_text, protected):
+    if current_thread.get() is None and KIRA.response_reuse_enabled and not search_required and reuse.eligible(user_text, protected):
         key = reuse.key(user_text, {
             "identity": sat_id, "room": satellite["room"],
             "location": satellite.get("location", satellite["room"]),
@@ -880,9 +889,7 @@ def router_llm(user_text: str, satellite: dict) -> tuple[str, str, bool]:
         })
         cached = reuse.lookup(sat_id, key)
         if cached is not None:
-            push_memory(sat_id, "user", user_text)
-            push_memory(sat_id, "assistant", cached)
-            memory.save_exchange(sat_id, user_text, cached)
+            _save_exchange(sat_id, user_text, cached)
             reuse.confirm_reuse(sat_id, key)
             return "SPEECH", cached, False
     messages = CONVERSATION_CONTEXT.messages(
@@ -920,9 +927,7 @@ def router_llm(user_text: str, satellite: dict) -> tuple[str, str, bool]:
         return "HA", "", False
 
     expects_reply = detect_expect_reply(reply)
-    push_memory(sat_id, "user",      user_text)
-    push_memory(sat_id, "assistant", reply)
-    memory.save_exchange(sat_id, user_text, reply)
+    _save_exchange(sat_id, user_text, reply)
     if key is not None and not expects_reply:
         reuse.remember(sat_id, key, reply)
     return "SPEECH", reply, expects_reply
@@ -1008,9 +1013,7 @@ def _execute_tools(response: dict, messages: list, sat_id: int) -> tuple[str, st
         stream = current_stream()
         if stream is not None:
             stream.check()
-        push_memory(sat_id, "user",      messages[-1]["content"])
-        push_memory(sat_id, "assistant", reply)
-        memory.save_exchange(sat_id, messages[-1]["content"], reply)
+        _save_exchange(sat_id, messages[-1]["content"], reply)
         return "SPEECH", reply, detect_expect_reply(reply)
 
     return "SPEECH", "", False
@@ -1032,9 +1035,7 @@ def execute_category(category: str, user_text: str, satellite: dict) -> tuple[st
         ha_res = ask_home_assistant(user_text, satellite["room"])
         reply  = personalize(ha_res["speech"], satellite)
         sat_id = satellite["id"]
-        push_memory(sat_id, "user",      user_text)
-        push_memory(sat_id, "assistant", reply)
-        memory.save_exchange(sat_id, user_text, reply)
+        _save_exchange(sat_id, user_text, reply)
         return reply, "ok" if ha_res["success"] else "error"
 
     # SPEECH without LLM enabled → default response from the language
@@ -1119,9 +1120,7 @@ def _device_state_response(text: str, satellite: dict) -> dict | None:
     if stream is not None:
         stream.check()
     identity = satellite["id"]
-    push_memory(identity, "user", text)
-    push_memory(identity, "assistant", reply)
-    memory.save_exchange(identity, text, reply)
+    _save_exchange(identity, text, reply)
     return _make_response(text, satellite["room"], reply, "no_action", "SPEECH", not targets, satellite)
 
 
@@ -1133,11 +1132,11 @@ def _natural_memory_response(user_text: str, satellite: dict) -> dict | None:
     version = SEMANTIC_MEMORY.version()
     names = person_names(PERSONAS.known_people)
     subject = satellite.get("speaker") or policy.default_person
-    candidate = NATURAL_MEMORY.observe(user_text, identity, subject, LANG._d, names, capture=not policy.semantic)
+    candidate = NATURAL_MEMORY.observe(user_text, scope(identity), subject, LANG._d, names, capture=not policy.semantic)
     if candidate is None and policy.semantic:
         if QuickReplies(LANG._d, PERSONAS.assistant_variants).match(user_text) or HOME_COMMAND_ROUTING.is_command(user_text):
             return None
-        request = SEMANTIC_MEMORY.prepare(identity, user_text, NATURAL_MEMORY.subject(identity, subject), names, LANG._d)
+        request = SEMANTIC_MEMORY.prepare(scope(identity), user_text, NATURAL_MEMORY.subject(scope(identity), subject), names, LANG._d)
         if request is not None:
             try:
                 notify_inference_started()
@@ -1149,7 +1148,7 @@ def _natural_memory_response(user_text: str, satellite: dict) -> dict | None:
                 return None
         if isinstance(candidate, SelectedMemory) and candidate.needs_person:
             pending_content = candidate.content
-            if not SEMANTIC_MEMORY.commit(version, lambda: NATURAL_MEMORY.defer(identity, pending_content)):
+            if not SEMANTIC_MEMORY.commit(version, lambda: NATURAL_MEMORY.defer(scope(identity), pending_content)):
                 return None
             candidate = "clarify"
     if candidate == "clarify":
@@ -1171,7 +1170,7 @@ def _clear_conversation(identity: int) -> None:
 def _record_learning_turn(satellite: dict, response: dict, version: int) -> None:
     policy = MemoryPolicy.from_config(KIRA._d)
     if policy.semantic and satellite["id"] in policy.channels and response.get("status") == "success" and response.get("ha_ack") == "no_action" and "memory_result" not in response:
-        SEMANTIC_MEMORY.record(satellite["id"], response.get("heard", ""), response.get("reply", ""), version)
+        SEMANTIC_MEMORY.record(scope(satellite["id"]), response.get("heard", ""), response.get("reply", ""), version)
 
 
 def _quick_reply_response(user_text: str, satellite: dict) -> dict | None:
@@ -1186,9 +1185,7 @@ def _quick_reply_response(user_text: str, satellite: dict) -> dict | None:
         reply = quick.replies[kind]
     reply = personalize(reply, satellite)
     identity = satellite["id"]
-    push_memory(identity, "user", user_text)
-    push_memory(identity, "assistant", reply)
-    memory.save_exchange(identity, user_text, reply)
+    _save_exchange(identity, user_text, reply)
     response = _make_response(user_text, satellite["room"], reply, "no_action", "SPEECH", False)
     response["end_conversation"] = kind in {"thanks", "goodbye"}
     if kind == "identity" and LANG.language == "fr" and reply == quick.replies[kind]:
@@ -1289,9 +1286,7 @@ def _process_audio_turn(audio_data: bytes, satellite: dict) -> dict:
                     day=_now.day, month=LANG.months[_now.month-1], year=_now.year)
             _result = personalize(_result, satellite)
             print(f"  ⚡ Bypass heure : {_result}")
-            push_memory(satellite["id"], "user", user_text)
-            push_memory(satellite["id"], "assistant", _result)
-            memory.save_exchange(satellite["id"], user_text, _result)
+            _save_exchange(satellite["id"], user_text, _result)
             print(f"  ⏱ TOTAL /transcribe : {_time.time()-_t_start:.2f}s")
             return {
                 "status": "success", "heard": user_text,
@@ -1309,9 +1304,7 @@ def _process_audio_turn(audio_data: bytes, satellite: dict) -> dict:
                 from services.get_weather import run as _gw
                 _result = personalize(_gw(city=_city, days=_days), satellite)
                 print(f"  ⚡ Weather Bypass : {_city}")
-                push_memory(satellite["id"], "user", user_text)
-                push_memory(satellite["id"], "assistant", _result)
-                memory.save_exchange(satellite["id"], user_text, _result)
+                _save_exchange(satellite["id"], user_text, _result)
                 print(f"  ⏱ TOTAL /transcribe : {_time.time()-_t_start:.2f}s")
                 return {
                     "status": "success", "heard": user_text,
@@ -1623,6 +1616,27 @@ async def proactive_alert(request: Request):
         raise HTTPException(status_code=502, detail=f"ESP32 unreachable : {e}")
 
 
+@app.post("/chat/thread/stream")
+@app.post("/chat/thread/voice")
+async def threaded_chat(request: Request) -> Response:
+    satellite = authenticate_satellite(request)
+    if not satellite or not satellite.get("is_chat") or not satellite["id"]:
+        raise HTTPException(status_code=403, detail="Registered chat client required")
+    identity = satellite["id"]
+    thread, content = await read_thread(request, request.url.path.endswith("/voice"))
+
+    async def process() -> dict:
+        with current_thread.set(thread):
+            if isinstance(content, bytes):
+                return await _dispatch(identity, _process_audio, content, satellite)
+            with text_chat():
+                return await _dispatch(identity, _run_pipeline, content, satellite)
+
+    if isinstance(content, bytes):
+        return JSONResponse(await process())
+    return chat_response(process)
+
+
 @app.post("/chat/stream")
 @app.post("/chat")
 async def chat_text(request: Request):
@@ -1753,9 +1767,7 @@ def _run_pipeline_turn(user_text: str, satellite: dict) -> dict:
                 day=now.day, month=LANG.months[now.month-1], year=now.year)
         result = personalize(result, satellite)
         print(f"  ⚡ Bypass time : {result}")
-        push_memory(sat_id, "user", user_text)
-        push_memory(sat_id, "assistant", result)
-        memory.save_exchange(sat_id, user_text, result)
+        _save_exchange(sat_id, user_text, result)
         return _make_response(user_text, room, result, "no_action", "SPEECH", False, satellite=satellite)
 
     # ------------------------ Bypass : weather -------------------------
@@ -1769,9 +1781,7 @@ def _run_pipeline_turn(user_text: str, satellite: dict) -> dict:
             from services.get_weather import run as _gw
             result = _gw(city=city, days=days)
             print(f"  ⚡ Bypass weather : {city}")
-            push_memory(sat_id, "user", user_text)
-            push_memory(sat_id, "assistant", result)
-            memory.save_exchange(sat_id, user_text, result)
+            _save_exchange(sat_id, user_text, result)
             return _make_response(user_text, room, result, "no_action", "SPEECH", False, satellite=satellite)
         except (OSError, ValueError, TypeError, KeyError, requests.RequestException) as e:
             print(f"  ⚡ Bypass weather error : {e}")

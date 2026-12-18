@@ -10,6 +10,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from services.quick_replies import normalize
+from services.thread_context import Scope, owner
 
 
 @dataclass(frozen=True)
@@ -90,20 +91,20 @@ class Assertion:
 
 class NaturalMemory:
     def __init__(self) -> None:
-        self._pending: dict[int, tuple[float, str]] = {}
-        self._subjects: dict[int, tuple[float, str]] = {}
+        self._pending: dict[Scope, tuple[float, str]] = {}
+        self._subjects: dict[Scope, tuple[float, str]] = {}
         self._lock = threading.Lock()
 
     def discard_pending(self, identity: int) -> None:
         with self._lock:
-            self._pending.pop(identity, None)
+            self._pending = {key: value for key, value in self._pending.items() if owner(key) != identity}
 
-    def subject(self, identity: int, fallback: str = "") -> str:
+    def subject(self, identity: Scope, fallback: str = "") -> str:
         with self._lock:
             recent = self._subjects.get(identity)
             return fallback or (recent[1] if recent and time.monotonic() - recent[0] < 900 else "")
 
-    def defer(self, identity: int, content: str) -> bool:
+    def defer(self, identity: Scope, content: str) -> bool:
         with self._lock:
             if identity in self._pending or len(self._pending) < 64:
                 self._pending[identity] = (time.monotonic(), content)
@@ -113,7 +114,7 @@ class NaturalMemory:
     def observe(
         self,
         text: str,
-        identity: int,
+        identity: Scope,
         subject: str,
         resources: Mapping,
         names: Mapping[str, str],
