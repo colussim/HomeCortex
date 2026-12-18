@@ -8,6 +8,8 @@ these records through shared facts after a rollback. Memory context is reference
 data and never authorizes device actions.
 """
 
+import hashlib
+import json
 import logging
 import math
 import os
@@ -288,6 +290,115 @@ def forget_explicit_note(satellite_id: int) -> bool:
             (scope, scope),
         )
     return result.rowcount == 1
+
+
+_MEMORY_ROWS = """
+    SELECT * FROM (
+    SELECT id, 'note' AS kind, content, subject, updated, source, memory_scope
+    FROM explicit_notes WHERE memory_scope=:scope
+    UNION ALL
+    SELECT id, 'fact', content, '', updated, source, 'global' FROM facts
+    ) WHERE (:kind IS NULL OR (kind=:kind AND id=:id))
+    ORDER BY updated DESC, kind, id DESC LIMIT 41 OFFSET :offset
+"""
+
+
+def _memory_revision(row: sqlite3.Row) -> str:
+    return hashlib.sha256(
+        json.dumps(tuple(row), ensure_ascii=True).encode()
+    ).hexdigest()
+
+
+def _memory_item(row: sqlite3.Row) -> dict[str, str]:
+    content = row["content"]
+    if row["kind"] == "fact":
+        scope = "automatic" if row["source"] == "auto" else "global"
+    else:
+        scope = "shared" if row["memory_scope"] == "shared:home" else "personal"
+        content = render_evidence(content, getattr(_get_lang(), "_d", {}))
+    return {
+        "key": f"{row['kind']}-{row['id']}",
+        "scope": scope,
+        "subject": row["subject"],
+        "content": content,
+        "revision": _memory_revision(row),
+    }
+
+
+def list_chat_memories(identity: int, offset: int) -> dict:
+    scope = _note_scope(identity)
+    if type(offset) is not int or not 0 <= offset <= 2**31 - 1:
+        raise ValueError("Invalid memory offset")
+    with _database() as connection:
+        rows = connection.execute(
+            _MEMORY_ROWS,
+            {"scope": scope, "kind": None, "id": None, "offset": offset},
+        ).fetchall()
+    return {"items": [_memory_item(row) for row in rows[:40]], "more": len(rows) > 40}
+
+
+def change_chat_memory(
+    identity: int, key: str, revision: str, content: str | None
+) -> int:
+    scope = _note_scope(identity)
+    kind, _, number = key.partition("-")
+    if (
+        kind not in {"fact", "note"}
+        or not number.isdecimal()
+        or not 0 < int(number) < 2**63
+    ):
+        raise ValueError("Invalid memory key")
+    item_id = int(number)
+    if content is not None:
+        content = _explicit_content(content)
+        content.encode("utf-8")
+    with _database() as connection:
+        # The revision check and the write must also exclude external SQLite writers.
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            _MEMORY_ROWS,
+            {"scope": scope, "kind": kind, "id": item_id, "offset": 0},
+        ).fetchone()
+        if not row:
+            return 404
+        if _memory_revision(row) != revision:
+            return 412
+        now = datetime.now(UTC).isoformat(timespec="microseconds")
+        if kind == "fact":
+            if content is None:
+                connection.execute("DELETE FROM facts WHERE id=?", (item_id,))
+            else:
+                connection.execute(
+                    "UPDATE facts SET content=?, updated=? WHERE id=?",
+                    (content, now, item_id),
+                )
+            connection.execute("DELETE FROM reusable_answers")
+        else:
+            if content is None:
+                connection.execute(
+                    "DELETE FROM explicit_notes WHERE id=? AND memory_scope=?",
+                    (item_id, scope),
+                )
+            else:
+                if connection.execute(
+                    "SELECT 1 FROM explicit_notes WHERE memory_scope=? AND subject=? AND content=? AND id!=?",
+                    (scope, row["subject"], content, item_id),
+                ).fetchone():
+                    return 409
+                connection.execute(
+                    "UPDATE explicit_notes SET content=?,updated=?,updated_by=?,source='explicit' WHERE id=? AND memory_scope=?",
+                    (content, now, identity, item_id, scope),
+                )
+            members = (
+                MEMORY_POLICY.channels
+                if identity in MEMORY_POLICY.channels
+                else (identity,)
+            )
+            connection.executemany(
+                "DELETE FROM reusable_answers WHERE satellite_id=?",
+                [(member,) for member in members],
+            )
+    return 204
 
 
 def delete_fact(fact_id: int):

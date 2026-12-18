@@ -244,6 +244,74 @@ class MemoryPersistenceTests(unittest.TestCase):
         self.memory.close()
         self.temporary.cleanup()
 
+    def test_manage_shared_and_private_notes_by_revision(self):
+        from services.natural_memory import MemoryPolicy
+
+        db = self.memory
+        db.MEMORY_POLICY = MemoryPolicy((1, 2), True)
+        db.init()
+        db.save_explicit_note(1, "Example", subject="Alex", source="conversation")
+        db.save_explicit_note(3, "Private")
+        db.save_exchange(1, "First", "Reply")
+        db.save_explicit_note(1, "Other", subject="Alex")
+        one = db.list_chat_memories(2, 0)
+        self.assertEqual([r["content"] for r in one["items"]], ["Other", "Example"])
+        item = one["items"][1]
+        self.assertEqual((item["subject"], item["scope"]), ("Alex", "shared"))
+        self.assertEqual(db.list_chat_memories(3, 0)["items"][0]["scope"], "personal")
+
+        def change(identity, value):
+            return db.change_chat_memory(identity, item["key"], item["revision"], value)
+
+        self.assertEqual(change(3, None), 404)
+        self.assertEqual(change(3, "Wrong"), 404)
+        self.assertEqual(change(1, "Other"), 409)
+        self.assertEqual(change(2, "Corrected"), 204)
+        self.assertEqual(change(1, "Stale"), 412)
+        self.assertEqual(change(1, None), 412)
+        db.close()
+        db.init()
+        self.assertEqual(db.list_explicit_notes(1), ["Alex: Corrected", "Alex: Other"])
+        latest = db.list_chat_memories(2, 0)["items"][0]
+        self.assertEqual(
+            db.change_chat_memory(1, latest["key"], latest["revision"], None), 204
+        )
+        self.assertEqual(db.list_explicit_notes(2), ["Alex: Other"])
+        self.assertEqual(db.list_explicit_notes(3), ["Private"])
+        self.assertEqual(len(db.get_history(1)), 2)
+
+    def test_manage_facts_and_pagination(self):
+        db = self.memory
+        db.init()
+        db.save_fact("Automatic fact", source="auto")
+        db.save_fact("Global fact")
+        db.save_explicit_note(1, "Another item")
+        items = {r["scope"]: r for r in db.list_chat_memories(1, 0)["items"]}
+        self.assertEqual(set(items), {"automatic", "global", "personal"})
+        automatic = items["automatic"]
+        self.assertEqual(
+            db.change_chat_memory(
+                1, automatic["key"], automatic["revision"], "New value"
+            ),
+            204,
+        )
+        self.assertNotIn("New value", db.build_factual_memory_context(1))
+        fact = items["global"]
+        self.assertEqual(
+            db.change_chat_memory(1, fact["key"], fact["revision"], None), 204
+        )
+        self.assertEqual(db.get_facts(), ["New value"])
+        self.assertEqual(db.list_explicit_notes(1), ["Another item"])
+        for offset in range(40):
+            db.save_fact(f"Item {offset}")
+        self.assertTrue(db.list_chat_memories(1, 0)["more"])
+        self.assertEqual(len(db.list_chat_memories(1, 40)["items"]), 2)
+        with self.assertRaises(ValueError):
+            db.list_chat_memories(1, -1)
+        for key in ["note-0", "bad-1", "fact-9223372036854775808"]:
+            with self.assertRaises(ValueError):
+                db.change_chat_memory(1, key, "invalid", None)
+
     def test_init_is_idempotent_and_existing_rows_survive_reopen(self):
         self.memory.init()
         first = self.memory._conn

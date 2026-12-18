@@ -1306,3 +1306,19 @@ Thread turns bypass the ordinary channel transcript and answer cache.
 Removing a conversation in Kira Chat leaves saved memories intact.
 Existing diagnostic and satellite routes keep their original behavior.
 Upgrade Core before deploying a gateway that uses these routes.
+
+### Manage saved memories from Kira Chat
+
+The management API is disabled by default. Set `manage_memory` to the JSON
+boolean `true` only on a trusted registered client with a unique nonzero ID
+in `config/satellites.json`, then restart Core. This grants everyone using that
+client permission to view, correct and permanently delete notes in its own
+memory scope and global facts across the household. Keep credentials private.
+Set the flag to false and restart to revoke access.
+
+`GET /chat/memory?offset=0` returns up to 40 entries and a continuation flag.
+Use the quoted revision in `If-Match` with `PATCH /chat/memory/{key}` and a JSON
+body such as `{"content":"I prefer tea"}`, or with `DELETE /chat/memory/{key}`.
+A stale revision returns 412. Reload before editing again. Updates preserve
+the subject. Old automatic facts stay excluded from inference. Changes leave
+previous messages, query statistics, speech caches and backups intact.

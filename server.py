@@ -59,6 +59,7 @@ from services.spoken_response import spoken_text
 from services.stage_timing import observation, record_model, timed
 from services.thread_context import current_thread, scope
 from services.voice_input_filter import VoiceInputFilter
+from transport.chat_memory import memory_change
 from transport.chat_response import chat_response
 from transport.inference_response import inference_response
 from transport.thread_request import read_thread
@@ -201,6 +202,7 @@ def load_satellites_config(file_name="config/satellites.json") -> tuple[dict, li
                 "room":     client.get("default_room", "chat"),
                 "location": client.get("description", "chat interface"),
                 "is_chat":  True,
+                "manage_memory": client.get("manage_memory") is True,
                 "name":     client.get("name", "chat"),
             }
             print("Chat client configuration loaded")
@@ -1509,6 +1511,66 @@ async def memory_stats(request: Request):
         "total_queries": sum(s["count"] for s in memory.get_stats(100)),
         "habits_active": bool(memory.build_adaptive_context().strip()),
     }
+
+
+def _memory_manager(request: Request) -> int:
+    client = authenticate_satellite(request)
+    if (
+        not client
+        or not client.get("is_chat")
+        or client.get("manage_memory") is not True
+    ):
+        raise HTTPException(403, "Memory management permission required")
+    identity = client.get("id")
+    if type(identity) is not int or not identity or not -(2**63) <= identity < 2**63:
+        raise HTTPException(403, "Registered chat identity required")
+    return identity
+
+
+@app.get("/chat/memory")
+async def chat_memories(request: Request) -> Response:
+    identity = _memory_manager(request)
+    offset = request.query_params.get("offset", "0")
+    if not re.fullmatch(r"[0-9]{1,9}", offset):
+        raise HTTPException(400, "Invalid memory offset")
+    try:
+        result = await _dispatch(
+            identity, memory.list_chat_memories, identity, int(offset)
+        )
+    except sqlite3.Error as error:
+        raise HTTPException(503, "Memory unavailable") from error
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+def _change_memory(identity: int, key: str, revision: str, content: str | None) -> int:
+    policy = MemoryPolicy.from_config(KIRA._d)
+    members = policy.channels if identity in policy.channels else (identity,)
+
+    def write() -> int:
+        status = memory.change_chat_memory(identity, key, revision, content)
+        if status != 204:
+            raise HTTPException(status, "Memory change rejected")
+        for member in members:
+            NATURAL_MEMORY.discard_pending(member)
+        return status
+
+    return SEMANTIC_MEMORY.invalidate(members, write)
+
+
+@app.patch("/chat/memory/{key}")
+@app.delete("/chat/memory/{key}")
+async def update_chat_memory(key: str, request: Request) -> Response:
+    identity = _memory_manager(request)
+    revision, content = await memory_change(request, key)
+    try:
+        status = await _dispatch(
+            identity, _change_memory, identity, key, revision, content
+        )
+    except ValueError as error:
+        raise HTTPException(400, "Invalid memory input") from error
+    except sqlite3.Error as error:
+        raise HTTPException(503, "Memory unavailable") from error
+    return Response(status_code=status, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/memory/facts")

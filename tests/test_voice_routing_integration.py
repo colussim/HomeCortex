@@ -1265,6 +1265,92 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(completed.json()["reply"], "Synthetic analysis")
         self.server.ask_home_assistant.assert_called_once()
 
+    async def test_memory_management_permission_and_conditional_changes(self):
+        s = self.server
+        url = "/chat/memory"
+        headers = {"X-Token": "synthetic_one"}
+        client = s.SATELLITES_TABLE["synthetic_one"]
+        for enabled in [False, "true", 1]:
+            client.update(is_chat=True, manage_memory=enabled)
+            self.assertEqual(
+                (await self.client.get(url, headers=headers)).status_code, 403
+            )
+        client.update(manage_memory=True, id=0)
+        self.assertEqual((await self.client.get(url, headers=headers)).status_code, 403)
+        client.update(id=-1001)
+        s.memory.list_chat_memories.return_value = {"items": [], "more": False}
+        result = await self.client.get(url + "?offset=40", headers=headers)
+        self.assertEqual(result.json(), {"items": [], "more": False})
+        self.assertEqual(result.headers["cache-control"], "no-store")
+        s.memory.list_chat_memories.assert_called_with(-1001, 40)
+        self.assertEqual(
+            (await self.client.get(url + "?offset=-1", headers=headers)).status_code,
+            400,
+        )
+        s.memory.list_chat_memories.side_effect = sqlite3.OperationalError()
+        self.assertEqual((await self.client.get(url, headers=headers)).status_code, 503)
+        path = url + "/note-2"
+        self.assertEqual(
+            (await self.client.delete(path, headers=headers)).status_code, 428
+        )
+        revision = "a" * 64
+        headers["If-Match"] = '"' + revision + '"'
+        self.assertEqual(
+            (await self.client.delete(url + "/other", headers=headers)).status_code, 400
+        )
+        for value in [
+            {},
+            {"content": " "},
+            {"content": "bad\ntext"},
+            {"content": None},
+            {"content": "x" * 501},
+            {"content": "example", "id": 2},
+        ]:
+            self.assertEqual(
+                (
+                    await self.client.patch(path, json=value, headers=headers)
+                ).status_code,
+                400,
+            )
+        self.assertEqual(
+            (await self.client.patch(path, content=b"x", headers=headers)).status_code,
+            415,
+        )
+        headers["Content-Type"] = "application/json"
+        self.assertEqual(
+            (
+                await self.client.patch(path, content=bytes(9000), headers=headers)
+            ).status_code,
+            413,
+        )
+        s.memory.change_chat_memory.assert_not_called()
+        version = s.SEMANTIC_MEMORY.version()
+        s.memory.change_chat_memory.return_value = 204
+        self.assertEqual(
+            (
+                await self.client.patch(
+                    path, json={"content": " New "}, headers=headers
+                )
+            ).status_code,
+            204,
+        )
+        s.memory.change_chat_memory.assert_called_with(-1001, "note-2", revision, "New")
+        self.assertGreater(s.SEMANTIC_MEMORY.version(), version)
+        self.assertEqual(
+            (await self.client.delete(path, headers=headers)).status_code, 204
+        )
+        s.memory.change_chat_memory.assert_called_with(-1001, "note-2", revision, None)
+        for result_code in [404, 412, 409]:
+            s.memory.change_chat_memory.return_value = result_code
+            self.assertEqual(
+                (await self.client.delete(path, headers=headers)).status_code,
+                result_code,
+            )
+        for error, status in [(ValueError(), 400), (sqlite3.OperationalError(), 503)]:
+            s.memory.change_chat_memory.side_effect = error
+            self.assertEqual((await self.client.delete(path, headers=headers)).status_code, status)
+        s.llm.chat.assert_not_called()
+
     async def test_thread_turns_share_facts_without_channel_history_or_reuse(self):
         import base64
 
