@@ -136,9 +136,9 @@ def profile(root, samples):
             )
             return result
 
-        def measured_context(satellite_id: int | None = None) -> str:
+        def measured_context(satellite_id: int | None = None, **options: Any) -> str:
             started = time.perf_counter()
-            result = original_context() if satellite_id is None else original_context(satellite_id)
+            result = original_context(**options) if satellite_id is None else original_context(satellite_id, **options)
             calls.append(
                 {
                     "stage": "memory_context",

@@ -18,6 +18,7 @@ class ConversationContext:
     spoken_instruction: str = ""
     chat_instruction: str = ""
     static_prefix: str = field(init=False, repr=False)
+    _binding: str = field(init=False, repr=False)
     _reference_suffix: str = field(init=False, repr=False)
 
     def __post_init__(self):
@@ -55,6 +56,7 @@ class ConversationContext:
             "changed or deleted a memory."
         )
         object.__setattr__(self, "_reference_suffix", reference)
+        object.__setattr__(self, "_binding", binding)
         object.__setattr__(
             self, "static_prefix", self.base_prompt + "\n" + reference + binding
         )
@@ -70,8 +72,10 @@ class ConversationContext:
             spoken=True,
         )
 
-    def messages(self, *, user_text, satellite, history, memory_context, date, spoken=False):
-        """Retain every instruction while appending changing context after the prefix."""
+    def messages(
+        self, *, user_text: str, satellite: dict, history: list[dict],
+        memory_context: str, date: str, spoken: bool = False, direct_instruction: str = "",
+    ) -> list[dict[str, str]]:
         room = satellite["room"]
         speaker = ""
         if satellite.get("speaker"):
@@ -93,6 +97,8 @@ class ConversationContext:
         }
         instruction = self.spoken_instruction if spoken else self.chat_instruction
         prefix = self.static_prefix + ("\n" + instruction if instruction else "")
+        if spoken and direct_instruction:
+            prefix = direct_instruction + self._binding
         return [
             {"role": "system", "content": prefix},
             metadata,

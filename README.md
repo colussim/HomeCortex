@@ -979,8 +979,15 @@ Hands free clients may request `application/vnd.kira.voice+ndjson` on
 `POST /chat/thread/voice`. For eligible conversational questions the model
 produces a direct answer without tools. Complete sentences can then reach
 Voxtral while the remaining text is still being generated. Keep the
-`voice_direct_prefixes` and `voice_live_terms` locale resources synchronized
-with the server. Device actions, provisional tool output and replies requiring
+`voice_direct_prefixes`, `voice_live_terms` and `voice_focus` locale resources
+synchronized with the server. Eligible hands free turns select relevant
+authorized facts and use verbatim excerpts from long chat histories.
+Selection is temporary and can miss details. Explicit requests for exact
+wording use the original supplied history. The gateway sends up to ten
+exchanges. The original messages, stored notes and permissions stay intact.
+General knowledge requests use compact spoken instructions while identity
+questions retain the full persona. Typed chat keeps its original context.
+Device actions, provisional tool output and replies requiring
 speaker personalization wait for confirmation or final text. Search summaries
 can start after evidence is available. Run with at least two request workers
 for concurrent text and audio generation. Negotiated voice requests use

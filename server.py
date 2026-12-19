@@ -61,6 +61,7 @@ from services.semantic_memory import SelectedMemory, SemanticMemory, select_evid
 from services.spoken_response import spoken_text
 from services.stage_timing import observation, record_model, timed
 from services.thread_context import current_thread, scope
+from services.voice_context import VoiceFocus
 from services.voice_input_filter import VoiceInputFilter
 from services.voice_sentences import VoiceSentences, direct_answer
 from transport.chat_memory import memory_change
@@ -907,6 +908,18 @@ def detect_expect_reply(reply: str) -> bool:
 
 
 
+def _voice_prompt(
+    question: str, history: list[dict], direct: bool,
+) -> tuple[list[dict], VoiceFocus | None, str]:
+    if not direct or not LANG._d.get("voice_focus"):
+        return history, None, ""
+    focus = VoiceFocus(question, history, LANG._d)
+    if focus.complete:
+        return history, None, ""
+    personal = focus.personal or any(name in question.lower() for name in PERSONAS.family_names)
+    return focus.history(history), focus, "" if personal else focus.rules["instruction"]
+
+
 def router_llm(user_text: str, satellite: dict) -> tuple[str, str, bool]:
     """
     Single LLM call with system prompt, satellite history, and tools.
@@ -926,7 +939,6 @@ def router_llm(user_text: str, satellite: dict) -> tuple[str, str, bool]:
         return "SPEECH", known_reply, False
 
     history = list(get_memory(sat_id))
-    memory_context = memory.build_memory_context(sat_id)
     reuse = AnswerReuse(memory, LANG._d)
     key = None
     search_required = "web_search" in SERVICES_DYNAMIQUES and requires_search(user_text, LANG._d)
@@ -948,22 +960,27 @@ def router_llm(user_text: str, satellite: dict) -> tuple[str, str, bool]:
             _save_exchange(sat_id, user_text, cached)
             reuse.confirm_reuse(sat_id, key)
             return "SPEECH", cached, False
+    stream = current_stream()
+    direct = False
+    if isinstance(stream, VoiceSentences):
+        stream.personalized = bool(satellite.get("speaker")) or HOME_COMMAND_ROUTING.is_command(user_text)
+        direct = not search_required and not stream.personalized and direct_answer(
+            user_text, LANG._d, [*HA_ALIAS_MAP, *HA_ROOMS]
+        )
+    history, focus, instruction = _voice_prompt(user_text, history, direct)
+    memory_context = (
+        memory.build_memory_context(sat_id, focus=focus) if focus else memory.build_memory_context(sat_id)
+    )
     messages = CONVERSATION_CONTEXT.messages(
         user_text=user_text, satellite=satellite, history=history,
         memory_context=memory_context, date=now, spoken=not is_text_chat(),
+        direct_instruction=instruction,
     )
-
-    stream = current_stream()
-    if isinstance(stream, VoiceSentences):
-        stream.personalized = bool(satellite.get("speaker")) or HOME_COMMAND_ROUTING.is_command(user_text)
     if search_required:
         return _execute_tools({"tool_calls": [{"function": {
             "name": "web_search", "arguments": {"query": user_text},
         }}]}, messages, sat_id)
 
-    direct = isinstance(stream, VoiceSentences) and not stream.personalized and direct_answer(
-        user_text, LANG._d, [*HA_ALIAS_MAP, *HA_ROOMS]
-    )
     response = _chat_llm(messages, tools=None if direct else KIRA_TOOLS)
 
     # ── Case 1: LLM wants to use a tool ──

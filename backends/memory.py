@@ -30,6 +30,7 @@ from services.explicit_memory import (
 )
 from services.natural_memory import MemoryPolicy
 from services.semantic_memory import render_evidence
+from services.voice_context import VoiceFocus
 
 load_dotenv()
 
@@ -686,15 +687,17 @@ def build_adaptive_context() -> str:
     return "\n" + header + "\n" + "\n".join(lines) + "\n"
 
 
-def build_memory_context(satellite_id: int | None = None) -> str:
-    return _build_memory_context(satellite_id, include_adaptive=True)
+def build_memory_context(satellite_id: int | None = None, *, focus: VoiceFocus | None = None) -> str:
+    return _build_memory_context(satellite_id, include_adaptive=True, focus=focus)
 
 
 def build_factual_memory_context(satellite_id: int) -> str:
     return _build_memory_context(satellite_id, include_adaptive=False)
 
 
-def _build_memory_context(satellite_id: int | None, *, include_adaptive: bool) -> str:
+def _build_memory_context(
+    satellite_id: int | None, *, include_adaptive: bool, focus: VoiceFocus | None = None
+) -> str:
     """Use the authorized notebook and exclude unverified model assertions."""
     lang = _get_lang()
     parts = []
@@ -706,14 +709,19 @@ def _build_memory_context(satellite_id: int | None, *, include_adaptive: bool) -
         ).fetchall()
     facts = [row["content"] for row in rows]
     if satellite_id is not None:
-        facts = list_explicit_notes(satellite_id, render=False)[:20 if satellite_id in MEMORY_POLICY.channels else 5] + facts
+        notes = list_explicit_notes(satellite_id, render=False)
+        if focus is None:
+            notes = notes[:20 if satellite_id in MEMORY_POLICY.channels else 5]
+        facts = notes + facts
+    if focus is not None:
+        facts = focus.facts(facts)
     if facts and lang and hasattr(lang, "_d"):
         header = lang._d.get("memory_facts_header", "")
         if header:
             lines = "\n".join(f"- {f}" for f in facts[:25 if satellite_id in MEMORY_POLICY.channels else 15])
             parts.append(f"{header}\n{lines}")
 
-    adaptive = build_adaptive_context() if include_adaptive else ""
+    adaptive = build_adaptive_context() if include_adaptive and focus is None else ""
     if adaptive.strip():
         parts.append(adaptive.strip())
 
