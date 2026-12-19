@@ -64,6 +64,7 @@ from services.voice_input_filter import VoiceInputFilter
 from transport.chat_memory import memory_change
 from transport.chat_response import chat_response
 from transport.inference_response import inference_response
+from transport.speech_response import PCM_TYPE, speech_response
 from transport.thread_request import read_thread
 
 # ------------------------- Centralized YAML configuration ------------------------- 
@@ -953,18 +954,24 @@ def _search_tool_reply(result: dict, question: str) -> str:
         return result.get("message") or LANG.tool_no_result
     reply = result.get("answer", "")
     sources = result.get("sources", [])
+    # Instant answers can be foreign prose even when the search query is localized.
+    evidence = sources
+    if LANG.language == "fr" and re.search(r"[^\W\d_]{3}", reply):
+        if not any(source.get("excerpt") == reply for source in sources):
+            evidence = [{"excerpt": reply}, *sources]
+        reply = ""
     if not reply:
         prompt_key = "search_reformulation" if is_text_chat() else "search_spoken_reformulation"
         with spoken_summary(enabled=not is_text_chat()):
             followup = _chat_llm([
                 {"role": "system", "content": LANG._d.get(prompt_key, LANG._d["search_reformulation"])},
                 {"role": "user", "content": json.dumps(
-                    {"question": question, "evidence": result["sources"]}, ensure_ascii=False,
+                    {"question": question, "evidence": evidence}, ensure_ascii=False,
                 )},
             ])
         reply = followup.get("content", "").strip()
     if not reply:
-        if not sources:
+        if not sources or LANG.language == "fr":
             return LANG.tool_no_result
         query_words = set(re.findall(r"\w+", question.casefold()))
         source = max(sources, key=lambda item: (
@@ -1553,12 +1560,23 @@ async def synthesize_speech(request: Request):
         raise HTTPException(status_code=403, detail="Invalid satellite token")
 
     body = await request.body()
-    text = spoken_text(body.decode("utf-8").strip(), LANG._d)
+    if len(body) > 32000:
+        raise HTTPException(status_code=413, detail="Speech request too large")
+    try:
+        text = spoken_text(body.decode("utf-8").strip(), LANG._d)
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=400, detail="Invalid speech encoding") from exc
 
     if not text:
         raise HTTPException(status_code=400, detail="Empty text")
 
     logging.getLogger(__name__).info("Speech synthesis requested", extra={"characters": len(text)})
+    if request.headers.get("accept") == PCM_TYPE and tts_backend.backend_name() == "voxtral":
+        if len(text) > 8000:
+            raise HTTPException(status_code=413, detail="Speech request too large")
+        return speech_response(
+            lambda emit: _dispatch(satellite["id"], TTS_WORKER.call, tts_backend.stream_pcm, text, emit)
+        )
     try:
         wav_bytes = await _dispatch(satellite["id"], TTS_WORKER.call, tts_backend.synthesize, text)
         return Response(

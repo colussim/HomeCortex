@@ -37,6 +37,7 @@ import sqlite3
 import subprocess
 import threading
 import wave
+from collections.abc import Callable
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
@@ -273,6 +274,33 @@ def synthesize(text: str) -> bytes | None:
     return _prepare_playback(wav) if wav else wav
 
 
+def stream_pcm(text: str, emit: Callable[[bytes], None]) -> None:
+    if _zone is None:
+        raise RuntimeError("Streaming requires Voxtral")
+    clean = _clean_for_voice(text)
+    tone = voxtral.tone_at(_zone)
+    profile = _cache_backend_key(tone) + ":stream"
+    cache = _get_cache()
+    cached = cache.get(clean, profile) if cache else None
+    if cached:
+        with wave.open(io.BytesIO(cached), "rb") as audio:
+            if audio.getparams()[:3] != (1, 2, voxtral.RATE):
+                raise ValueError("Invalid cached speech")
+            while part := audio.readframes(8192):
+                emit(part)
+        return
+    samples = bytearray()
+
+    def forward(part: bytes) -> None:
+        emit(part)
+        if cache:
+            samples.extend(part)
+
+    _load_backend().stream(clean, tone, forward)
+    if cache:
+        cache.set(clean, profile, _pcm_to_wav(bytes(samples), voxtral.RATE))
+
+
 def _prepare_playback(wav_bytes: bytes) -> bytes:
     """Let the satellite output settle without changing speech samples or pace."""
     if not PLAYBACK_LEAD_IN_MS:
@@ -396,7 +424,7 @@ class _ElevenLabsBackend:
 @timed("tts_convert")
 def _pcm_to_wav(pcm_bytes: bytes, sample_rate: int = 16000) -> bytes:
     """Preserve PCM samples and declare their qualified provider rate in the WAV header."""
-    if type(sample_rate) is not int or sample_rate not in {16000, 48000}:
+    if type(sample_rate) is not int or sample_rate not in {16000, 24000, 48000}:
         raise ValueError("Unsupported PCM sample rate")
     if not pcm_bytes or len(pcm_bytes) % 2:
         raise ValueError("Invalid PCM sample alignment")

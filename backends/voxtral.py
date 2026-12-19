@@ -14,6 +14,8 @@ import sys
 import threading
 import time
 import wave
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -73,34 +75,40 @@ def _send(channel: socket.socket, data: bytes) -> None:
     channel.sendall(data)
 
 
+def _command(tone: str) -> list[str]:
+    filters = f"atempo=0.95,{TONES[tone]},volume=3dB,alimiter=limit=0.94:level=false:latency=true"
+    return [
+        "/opt/homebrew/bin/ffmpeg",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-probesize",
+        "32",
+        "-analyzeduration",
+        "0",
+        "-f",
+        "s16le",
+        "-ar",
+        str(RATE),
+        "-ac",
+        "1",
+        "-i",
+        "pipe:0",
+        "-af",
+        filters,
+        "-flush_packets",
+        "1",
+        "-f",
+        "s16le",
+        "pipe:1",
+    ]
+
+
 def _render(pcm: bytes, tone: str) -> bytes:
     if len(pcm) % 2 or len(pcm) < RATE // 2 or not any(pcm):
         raise ValueError("Invalid Voxtral output")
-    filters = f"atempo=0.95,{TONES[tone]},volume=3dB,alimiter=limit=0.94:level=false:latency=true"
     result = subprocess.run(
-        [
-            "/opt/homebrew/bin/ffmpeg",
-            "-nostdin",
-            "-loglevel",
-            "error",
-            "-f",
-            "s16le",
-            "-ar",
-            str(RATE),
-            "-ac",
-            "1",
-            "-i",
-            "pipe:0",
-            "-af",
-            filters,
-            "-f",
-            "s16le",
-            "pipe:1",
-        ],
-        input=pcm,
-        capture_output=True,
-        check=True,
-        timeout=10,
+        _command(tone), input=pcm, capture_output=True, check=True, timeout=10
     )
     if not result.stdout or len(result.stdout) % 2:
         raise ValueError("Invalid Voxtral playback audio")
@@ -180,6 +188,33 @@ class VoxtralBackend:
                 raise RuntimeError("Local Voxtral synthesis failed") from exc
         return _render(pcm, tone)
 
+    def stream(self, text: str, tone: str, emit: Callable[[bytes], None]) -> None:
+        if not text.strip() or len(text) > 8000 or tone not in TONES:
+            raise ValueError("Invalid streaming request")
+        with self._lock:
+            complete = False
+            try:
+                channel = self._connect()
+                channel.settimeout(5)
+                _send(channel, b"\xff" + tone.encode() + b"\x00" + text.encode())
+                deadline = time.monotonic() + 90
+                total = 0
+                while True:
+                    block = _receive(channel, 65536, deadline)
+                    if block == b"\x00":
+                        if total < RATE // 2:
+                            raise ValueError("Missing streaming audio")
+                        complete = True
+                        return
+                    total += len(block)
+                    if len(block) % 2 or total > 180 * RATE * 2:
+                        raise ValueError("Invalid streaming audio")
+                    emit(block)
+            finally:
+                # A cancelled response must never leave samples for the next request.
+                if not complete:
+                    self._stop()
+
 
 def _segments(text: str) -> list[str]:
     parts = []
@@ -195,26 +230,65 @@ def _segments(text: str) -> list[str]:
     return parts
 
 
-def _generate(model: Any, mx: Any, text: str) -> bytes:
+def _chunks(model: Any, mx: Any, text: str, stream: bool) -> Iterator[bytes]:
     import numpy as np
 
-    pcm = bytearray()
+    total = 0
     for part in _segments(text):
         mx.random.seed(42)
         output = model.generate(
-            text=part, voice="fr_female", max_tokens=600, verbose=False
+            text=part,
+            voice="fr_female",
+            max_tokens=600,
+            verbose=False,
+            stream=stream,
+            streaming_interval=0.64,
         )
-        start = len(pcm)
+        start = total
         for chunk in output:
             audio = np.asarray(chunk.audio.astype(mx.float32)).reshape(-1)
             if chunk.sample_rate != RATE or not np.isfinite(audio).all():
                 raise ValueError("Invalid Voxtral samples")
-            pcm.extend((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
-            if len(pcm) > MAX_PCM:
+            total += audio.size * 2
+            if total > MAX_PCM:
                 raise ValueError("Voxtral response too long")
-        if len(pcm) == start:
+            if audio.size:
+                yield (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
+        if total == start:
             raise ValueError("Missing Voxtral segment")
-    return bytes(pcm)
+
+
+def _generate(model: Any, mx: Any, text: str) -> bytes:
+    return b"".join(_chunks(model, mx, text, False))
+
+
+def _drain(channel: socket.socket, fd: int) -> None:
+    while block := os.read(fd, 8192):
+        _send(channel, block)
+
+
+def _filtered(channel: socket.socket, tone: str, chunks: Iterator[bytes]) -> None:
+    # Keep filter state across codec frames and drain the output concurrently.
+    with subprocess.Popen(
+        _command(tone), stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as proc:
+        if proc.stdout is None or proc.stdin is None:
+            raise RuntimeError("Missing audio pipe")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            reader = pool.submit(_drain, channel, proc.stdout.fileno())
+            try:
+                for block in chunks:
+                    if reader.done():
+                        reader.result()
+                        raise RuntimeError("Audio filter ended early")
+                    proc.stdin.write(block)
+                    proc.stdin.flush()
+            finally:
+                proc.stdin.close()
+            reader.result()
+        if proc.wait(timeout=5):
+            raise RuntimeError("Audio filter failed")
+    _send(channel, b"\x00")
 
 
 def _serve(channel: socket.socket) -> None:
@@ -229,10 +303,14 @@ def _serve(channel: socket.socket) -> None:
     model = load_model(str(weights))
     while True:
         try:
-            text = _receive(channel, MAX_TEXT).decode()
+            request = _receive(channel, MAX_TEXT + 16)
         except EOFError:
             return
-        _send(channel, _generate(model, mx, text))
+        if request.startswith(b"\xff"):
+            tone, text = request[1:].split(b"\x00", 1)
+            _filtered(channel, tone.decode(), _chunks(model, mx, text.decode(), True))
+        else:
+            _send(channel, _generate(model, mx, request.decode()))
 
 
 if __name__ == "__main__":

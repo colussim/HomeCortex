@@ -99,6 +99,20 @@ def load_server():
 
 
 class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_authenticated_progressive_speech(self):
+        headers = {"Accept": "application/vnd.kira.pcm16"}
+        self.assertEqual((await self.client.post("/tts", headers=headers, content=b"hello")).status_code, 403)
+        headers["X-Token"] = "synthetic_one"
+        backend = self.server.tts_backend
+        backend.backend_name.return_value = "voxtral"
+        backend.stream_pcm.side_effect = lambda text, emit: emit(b"ab")
+        response = await self.client.post("/tts", headers=headers, content=b"hello")
+        self.assertEqual(response.headers["content-type"], headers["Accept"])
+        self.assertEqual(response.content, bytes([0, 0, 0, 2, 97, 98, 0, 0, 0, 0]))
+        backend.synthesize.assert_not_called()
+        for body, status in [(b"x" * 32001, 413), (b"x" * 8001, 413), (b"\xff", 400)]:
+            self.assertEqual((await self.client.post("/tts", headers=headers, content=body)).status_code, status)
+
     async def test_media_signoff_after_home_action_does_not_start_a_second_exchange(self):
         self.server.KIRA._d.setdefault('memory',{})['natural']={'enabled':True,'semantic':True,'shared_channels':[-1001]}
         command=await self.post_turn('/transcribe','Éteins lampe Globe')
@@ -587,15 +601,15 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
         result = {'status': 'found', 'answer': 'Synthetic sourced specifications', 'sources': [], 'message': ''}
         service = Mock(return_value=result)
         self.server.SERVICES_DYNAMIQUES['web_search'] = service
-        with patch.object(self.server, '_chat_llm') as model:
+        with patch.object(self.server, '_chat_llm', return_value={"content": "La recharge prend trente minutes."}) as model:
             for path in ('/chat', '/transcribe'):
                 response = await self.post_turn(path, question)
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.json()['reply'], result['answer'])
+                self.assertEqual(response.json()['reply'], "La recharge prend trente minutes.")
                 self.assertEqual(response.json()['ha_ack'], 'no_action')
         self.assertEqual(service.call_count, 2)
         service.assert_called_with(query=question)
-        model.assert_not_called()
+        self.assertEqual(model.call_count, 2)
         self.server.ask_home_assistant.assert_not_called()
 
     async def test_text_profile_reaches_model_without_leaking_into_voice(self):
@@ -619,16 +633,35 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
         service = Mock(return_value=result)
         self.server.SERVICES_DYNAMIQUES['web_search'] = service
         question = 'Quels sont les temps de recharge de la batterie du véhicule exemple ?'
-        with patch.object(self.server, '_chat_llm') as model:
+        with patch.object(self.server, '_chat_llm', return_value={"content": "La recharge prend trente minutes."}) as model:
             for path in ('/chat', '/transcribe'):
                 response = await self.post_turn(path, question)
                 self.assertEqual(response.status_code, 200)
                 self.assertIn('https://example.org/charging', response.json()['reply'])
+                self.assertIn('La recharge prend trente minutes.', response.json()['reply'])
                 self.assertEqual(response.json()['ha_ack'], 'no_action')
         self.assertEqual(service.call_count, 2)
         service.assert_called_with(query=question)
-        model.assert_not_called()
+        self.assertEqual(model.call_count, 2)
+        for item in model.call_args_list:
+            self.assertEqual(json.loads(item.args[0][1]["content"])["evidence"], result["sources"])
+            self.assertIn("français", item.args[0][0]["content"])
         self.server.ask_home_assistant.assert_not_called()
+
+    async def test_french_instant_answer_uses_localized_evidence_without_tools(self):
+        answer = "Victor Hugo was a French novelist and poet."
+        source = {"url": "https://en.wikipedia.org/wiki/Victor_Hugo", "excerpt": answer}
+        for sources in [[], [source]]:
+            result = {"status": "found", "answer": answer, "sources": sources}
+            with patch.object(self.server, "_chat_llm", return_value={"content": "Victor Hugo était un écrivain français."}) as model:
+                reply = self.server._search_tool_reply(result, "Qui est Victor Hugo ?")
+                self.assertIn("écrivain français", reply)
+                self.assertEqual("en.wikipedia.org" in reply, bool(sources))
+                self.assertNotIn(answer, reply)
+                self.assertIn(answer, model.call_args.args[0][1]["content"])
+                self.assertFalse(model.call_args.kwargs)
+            with patch.object(self.server, "_chat_llm", return_value={"content": ""}):
+                self.assertEqual(self.server._search_tool_reply(result, "Qui est Victor Hugo ?"), self.server.LANG.tool_no_result)
 
     async def test_search_evidence_is_summarized_without_household_context_or_tool_access(self):
         source = {'title': 'Synthetic charge data', 'url': 'https://example.org/charging', 'excerpt': 'Example E charges from 10 to 80 percent in 30 minutes.'}
@@ -655,12 +688,15 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.server, '_chat_llm') as model:
             self.assertEqual(self.server._search_tool_reply({'status': 'error', 'message': 'Synthetic unavailable'}, 'Synthetic'), 'Synthetic unavailable')
             self.assertEqual(self.server._search_tool_reply({'status': 'error'}, 'Synthetic'), self.server.LANG.tool_no_result)
-            self.assertEqual(self.server._search_tool_reply({'status': 'found', 'answer': 'Synthetic direct', 'sources': []}, 'Synthetic'), 'Synthetic direct')
+            self.assertEqual(self.server._search_tool_reply({'status': 'found', 'answer': '42', 'sources': []}, 'Synthetic'), '42')
             model.assert_not_called()
         with patch.object(self.server, '_chat_llm', return_value={'content': ''}):
             self.assertEqual(self.server._search_tool_reply({'status': 'found', 'answer': '', 'sources': []}, 'Synthetic'), self.server.LANG.tool_no_result)
 
     async def test_empty_search_summary_uses_a_bounded_attributed_excerpt(self):
+        from services.config_loader import LangConfig
+
+        self.server.LANG = LangConfig(yaml.safe_load((Path(__file__).parents[1] / "config/lang/en.yaml").read_text()))
         for excerpt in ('Example E charges in 30 minutes at 11 kW.', 'Example E charges in 30 minutes at 11 kW. ' * 20):
             sources = [{'title': 'Overview', 'url': 'https://example.org/overview', 'excerpt': 'Discover the example vehicle.'}, {'title': 'Charging', 'url': 'https://example.org/charging', 'excerpt': excerpt}]
             result = {'status': 'found', 'answer': '', 'sources': sources}
@@ -673,6 +709,9 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(result['sources']), 2)
 
     async def test_excerpt_prefers_a_domain_named_in_the_product_question(self):
+        from services.config_loader import LangConfig
+
+        self.server.LANG = LangConfig(yaml.safe_load((Path(__file__).parents[1] / "config/lang/en.yaml").read_text()))
         sources = [{'title': 'Other overview', 'url': 'https://unrelated.org/overview', 'excerpt': 'The listed values are 123456789 and 987654321.'}, {'title': 'Example charging', 'url': 'https://www.example.org/charging', 'excerpt': 'Example E charges in 30 minutes at 11 kW.'}]
         with patch.object(self.server, '_chat_llm', return_value={'content': ''}):
             reply = self.server._search_tool_reply({'status': 'found', 'answer': '', 'sources': sources}, 'What is the charging time for the Example E?')

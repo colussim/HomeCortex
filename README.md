@@ -964,7 +964,13 @@ Check that `/health` reports `model_tts` as `voxtral` and submit a short authent
 The child starts on the first cache miss. There is no cloud fallback.
 The voice keeps a tempo of 0.95. Local time selects brighter equalization
 from 06:00, neutral from 11:00, warmer from 18:00 and softer from 22:00.
-The cache distinguishes each period. To revert, restore the previous provider
+The cache distinguishes each period and synthesis mode. Kira Chat can request
+progressive Voxtral audio via `Accept: application/vnd.kira.pcm16` on the same
+authenticated speech route. The legacy WAV response remains available. Each
+request uses a continuous tempo and tone filter. Only complete streams are
+cached. Clients should schedule decoded samples with a short initial reserve.
+French search replies use the localized evidence prompt even when the search
+provider supplied a direct prose answer. Sources remain in the written reply. To revert, restore the previous provider
 settings and restart Core. The previous cache remains available.
 
 ### Piper

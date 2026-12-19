@@ -277,10 +277,13 @@ class ChatEndpointTests(unittest.IsolatedAsyncioTestCase):
             tool = Mock(return_value={"status": "found", "answer": "Verified evidence", "sources": []})
             server.SERVICES_DYNAMIQUES["web_search"] = tool
             call = {"function": {"name": "web_search", "arguments": {"query": "synthetic"}}}
-            server.llm.chat_stream.return_value = {"content": "", "tool_calls": [call], "raw": {}}
+            server.llm.chat_stream.side_effect = [
+                {"content": "", "tool_calls": [call], "raw": {}},
+                {"content": "Information vérifiée.", "raw": {}},
+            ]
             response = await client.post("/chat/stream", json={"text": "Explain this subject"}, headers={"X-Token": "synthetic_one"})
             self.assertIn('"phase": "searching"', response.text)
-            self.assertEqual(json.loads(response.text.splitlines()[-1])["result"]["reply"], "Verified evidence")
+            self.assertEqual(json.loads(response.text.splitlines()[-1])["result"]["reply"], "Information vérifiée.")
             tool.assert_called_once()
             server.memory.save_exchange.reset_mock()
             server.llm.chat_stream.side_effect = ChatCancelled("Synthetic cancellation")

@@ -61,6 +61,27 @@ def load_tts(output_format: str = "pcm_16000", *, speed: object = _UNSET, lead_i
 
 
 class TTSTransportTests(unittest.TestCase):
+    def test_stream_cache_is_complete_and_profile_specific(self):
+        tts = load_tts(overrides={"voxtral_enabled": True, "elevenlabs_enabled": False})
+        backend, cache = Mock(), Mock()
+        cache.get.return_value = None
+        pcm = b"ab" * 11000
+        backend.stream.side_effect = lambda text, tone, emit: emit(pcm)
+        with patch.object(tts, "_load_backend", return_value=backend), patch.object(tts, "_get_cache", return_value=cache):
+            original, replay = [], []
+            tts.stream_pcm("test", original.append)
+            cache.get.return_value = cache.set.call_args.args[2]
+            tts.stream_pcm("test", replay.append)
+            self.assertEqual(original, [pcm])
+            self.assertEqual(b"".join(replay), pcm)
+            self.assertIn(":stream", cache.get.call_args.args[1])
+            backend.stream.assert_called_once()
+            cache.get.return_value = None
+            backend.stream.side_effect = EOFError()
+            with self.assertRaises(EOFError):
+                tts.stream_pcm("test", replay.append)
+            cache.set.assert_called_once()
+
     def test_voxtral_selection_and_cache_isolation(self):
         for invalid in [True, "false", 1]:
             with self.assertRaises((ValueError, TypeError)):
