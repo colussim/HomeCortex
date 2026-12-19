@@ -980,7 +980,11 @@ Registered chat clients may prepare a microphone snapshot through
 transcribes only. Kira Chat waits for 120 ms of quiet before sending a
 candidate and discards it if speech resumes. A matching final recording can consume the result once
 within five seconds for the same client and thread. A changed waveform
-requires normal recognition. Voxtral uses 480 ms streaming windows.
+requires normal recognition. Voxtral uses 320 ms streaming windows and
+feeds the tempo filter in 20 ms frames. Streaming cache keys include
+the window duration. A miss can reuse a complete 480 ms profile recording
+for identical text, voice, pace and tone. New writes use the current window.
+The ordinary WAV route retains its existing profile.
 Hands free clients may request `application/vnd.kira.voice+ndjson` on
 `POST /chat/thread/voice`. For eligible conversational questions the model
 produces a direct answer without tools. Complete sentences can then reach

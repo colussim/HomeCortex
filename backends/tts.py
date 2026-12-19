@@ -279,9 +279,13 @@ def stream_pcm(text: str, emit: Callable[[bytes], None]) -> None:
         raise RuntimeError("Streaming requires Voxtral")
     clean = _clean_for_voice(text)
     tone = voxtral.tone_at(_zone)
-    profile = _cache_backend_key(tone) + ":stream:480ms"
+    voice = _cache_backend_key(tone)
+    profile = voice + f":stream:{voxtral.STREAM_WINDOW_MS}ms"
     cache = _get_cache()
     cached = cache.get(clean, profile) if cache else None
+    if cache and cached is None:
+        # Complete recordings retain the same voice, pace and tone across window sizes.
+        cached = cache.get(clean, voice + ":stream:480ms")
     if cached:
         with wave.open(io.BytesIO(cached), "rb") as audio:
             if audio.getparams()[:3] != (1, 2, voxtral.RATE):

@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1] / "models" / "voxtral"
 RATE = 24000
+STREAM_WINDOW_MS = 320
 MAX_TEXT = 32000
 MAX_PCM = 480 * RATE * 2
 PROFILE = "voxtral:2603-4bit:fr_female:0.95:v1"
@@ -75,8 +76,11 @@ def _send(channel: socket.socket, data: bytes) -> None:
     channel.sendall(data)
 
 
-def _command(tone: str) -> list[str]:
+def _command(tone: str, *, streaming: bool = False) -> list[str]:
     filters = f"atempo=0.95,{TONES[tone]},volume=3dB,alimiter=limit=0.94:level=false:latency=true"
+    if streaming:
+        # Feed the tempo filter every 20 ms without padding the last frame.
+        filters = "asetnsamples=n=480:p=0," + filters
     return [
         "/opt/homebrew/bin/ffmpeg",
         "-nostdin",
@@ -252,7 +256,7 @@ def _chunks(model: Any, mx: Any, text: str, stream: bool) -> Iterator[bytes]:
             max_tokens=600,
             verbose=False,
             stream=stream,
-            streaming_interval=0.48 if stream else 0.64,
+            streaming_interval=STREAM_WINDOW_MS / 1000 if stream else 0.64,
         )
         start = total
         for chunk in output:
@@ -280,7 +284,7 @@ def _drain(channel: socket.socket, fd: int) -> None:
 def _filtered(channel: socket.socket, tone: str, chunks: Iterator[bytes]) -> None:
     # Keep filter state across codec frames and drain the output concurrently.
     with subprocess.Popen(
-        _command(tone), stdin=subprocess.PIPE, stdout=subprocess.PIPE
+        _command(tone, streaming=True), stdin=subprocess.PIPE, stdout=subprocess.PIPE
     ) as proc:
         if proc.stdout is None or proc.stdin is None:
             raise RuntimeError("Missing audio pipe")

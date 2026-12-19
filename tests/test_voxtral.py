@@ -60,6 +60,17 @@ class VoxtralTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     v._render(wrong, "day")
 
+    def test_stream_filter_preserves_tone_order_and_leaves_wav_unchanged(self):
+        for tone in v.TONES:
+            original = v._command(tone)
+            streamed = v._command(tone, streaming=True)
+            position = original.index("-af") + 1
+            self.assertTrue(original[position].startswith("atempo=0.95,"))
+            self.assertEqual(
+                streamed[position], "asetnsamples=n=480:p=0," + original[position]
+            )
+            self.assertEqual(streamed[position + 1 :], original[position + 1 :])
+
     def test_frames_and_timeouts(self):
         reader, writer = socket.socketpair()
         with reader, writer:
@@ -110,7 +121,7 @@ class VoxtralTests(unittest.TestCase):
         self.assertEqual(model.generate.call_args.kwargs["voice"], "fr_female")
         self.assertEqual(model.generate.call_args.kwargs["streaming_interval"], 0.64)
         self.assertTrue(list(v._chunks(model, mx, "test", True)))
-        self.assertEqual(model.generate.call_args.kwargs["streaming_interval"], 0.48)
+        self.assertEqual(model.generate.call_args.kwargs["streaming_interval"], 0.32)
         with patch.object(v, "MAX_PCM", 2), self.assertRaises(ValueError):
             v._generate(model, mx, "long")
         chunk.audio[0] = float("nan")

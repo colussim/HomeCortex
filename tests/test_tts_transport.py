@@ -61,6 +61,27 @@ def load_tts(output_format: str = "pcm_16000", *, speed: object = _UNSET, lead_i
 
 
 class TTSTransportTests(unittest.TestCase):
+    def test_completed_previous_window_reuses_only_the_matching_voice_and_tone(self):
+        tts = load_tts(overrides={"voxtral_enabled": True, "elevenlabs_enabled": False})
+        cache = Mock()
+        pcm = b"ab" * 12500
+        cache.get.side_effect = [None, tts._pcm_to_wav(pcm, 24000)]
+        with (
+            patch.object(tts, "_get_cache", return_value=cache),
+            patch.object(tts.voxtral, "tone_at", return_value="night"),
+            patch.object(tts, "_load_backend") as backend,
+        ):
+            replay = []
+            tts.stream_pcm("test", replay.append)
+            self.assertEqual(b"".join(replay), pcm)
+            voice = tts._cache_backend_key("night")
+            self.assertEqual(
+                [c.args for c in cache.get.call_args_list],
+                [("test", voice + ":stream:320ms"), ("test", voice + ":stream:480ms")],
+            )
+            backend.assert_not_called()
+            cache.set.assert_not_called()
+
     def test_stream_cache_is_complete_and_profile_specific(self):
         tts = load_tts(overrides={"voxtral_enabled": True, "elevenlabs_enabled": False})
         backend, cache = Mock(), Mock()
@@ -74,7 +95,8 @@ class TTSTransportTests(unittest.TestCase):
             tts.stream_pcm("test", replay.append)
             self.assertEqual(original, [pcm])
             self.assertEqual(b"".join(replay), pcm)
-            self.assertIn(":stream", cache.get.call_args.args[1])
+            self.assertTrue(cache.get.call_args.args[1].endswith(":stream:320ms"))
+            self.assertEqual(cache.set.call_args.args[1], cache.get.call_args.args[1])
             backend.stream.assert_called_once()
             cache.get.return_value = None
             backend.stream.side_effect = EOFError()
