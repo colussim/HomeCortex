@@ -860,6 +860,14 @@ lights_on_overview:
   partial_multiple: "Parmi les éclairages vérifiés, {count} lumières sont allumées : {names}."
   turn_off: ["éteins-les", "éteint-les", "éteindre les", "éteins-les toutes", "éteins-les tous", "les éteindre"]
   turn_off_one: ["éteins-la", "éteint-la", "éteins-le", "éteint-le"]
+  turn_on: ["rallume-les", "rallumes-les", "rallume-les toutes", "rallume-les tous", "les rallumer", "rallumer les"]
+  turn_on_one: ["rallume-la", "rallume-le", "rallumes-la", "rallumes-le", "la rallumer", "le rallumer"]
+  no_restore: "Je n’ai pas d’extinction récente à annuler dans cette conversation."
+  restore_changed: "Les éclairages ont changé ou sont indisponibles. Je n’ai rien rallumé."
+  restored: "J’ai rallumé {names}."
+  already_on: "Les éclairages concernés sont déjà allumés."
+  restore_failed: "Je n’ai pas pu confirmer le rallumage de tous les éclairages demandés."
+  partial_off: "J’ai confirmé l’extinction de {names} uniquement."
   refresh: "Demande-moi à nouveau quelles lumières sont allumées pour que je puisse les éteindre."
   failed: "Je n’ai pas pu confirmer l’extinction de tous les éclairages demandés."
   excluded_terms: [screen, écran, display, diffuseur, diffuser, standby, veille, indicator, voyant, backlight, rétroéclairage, "status led", "led status", "led état", "notification led"]

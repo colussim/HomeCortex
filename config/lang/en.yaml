@@ -718,6 +718,14 @@ lights_on_overview:
   partial_multiple: "Of the lights I could check, {count} are on: {names}."
   turn_off: ["turn them off", "switch them off", "turn them all off", "switch them all off"]
   turn_off_one: ["turn it off", "switch it off"]
+  turn_on: ["turn them back on", "switch them back on", "turn them on again", "turn them on", "switch them on"]
+  turn_on_one: ["turn it back on", "switch it back on", "turn it on again", "turn it on", "switch it on"]
+  no_restore: "I have no recent light shutoff to undo in this conversation."
+  restore_changed: "The lights have changed or are unavailable. I did not turn anything on."
+  restored: "I turned {names} back on."
+  already_on: "The selected lights are already on."
+  restore_failed: "I could not confirm that all the requested lights are back on."
+  partial_off: "I could only confirm that I turned off {names}."
   refresh: "Please ask which lights are on again so I can turn them off."
   failed: "I could not confirm that all the requested lights are off."
   excluded_terms: [screen, écran, display, diffuseur, diffuser, standby, veille, indicator, voyant, backlight, rétroéclairage, "status led", "led status", "led état", "notification led"]

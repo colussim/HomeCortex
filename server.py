@@ -46,7 +46,7 @@ from services.home_state_routing import StateOverview, state_targets
 from services.inference_profile import is_text_chat, spoken_summary, text_chat
 from services.inference_progress import notify_inference_started
 from services.information_routing import requires_search
-from services.light_followup import LightReferences, turn_off_selection
+from services.light_followup import LightReferences, Service, Targets, light_followup
 from services.light_overview import LightOverview, light_overview
 from services.natural_memory import Assertion, MemoryPolicy, NaturalMemory, person_names
 from services.quick_replies import QuickReplies
@@ -622,7 +622,7 @@ def _control_light_entities(entity_ids: list[str], service: str) -> dict:
         for entity_id in entity_ids
     ):
         return {"success": False, "speech": HOME_COMMAND_ROUTING.action_failed_reply}
-    accepted = True
+    accepted: list[str] = []
     for entity_id in dict.fromkeys(entity_ids):
         domain = entity_id.split(".")[0]
         url = f"{HA_URL}/services/{domain}/{service}"
@@ -632,17 +632,27 @@ def _control_light_entities(entity_ids: list[str], service: str) -> dict:
                 json={"entity_id": entity_id}, timeout=3,
                 **ha_request_options(url, KIRA.ha_ca_bundle),
             ) as response:
-                if response.status_code not in (200, 201):
-                    accepted = False
+                if response.status_code in (200, 201):
+                    accepted.append(entity_id)
         except requests.RequestException:
             logging.getLogger(__name__).warning("Light service request failed")
-            accepted = False
-    if not accepted:
-        return {"success": False, "speech": HOME_COMMAND_ROUTING.action_failed_reply}
-    confirmed = confirm_states(entity_ids, "on" if service == "turn_on" else "off", _ha_observed_state)
+    expected = "on" if service == "turn_on" else "off"
+    observed: dict[str, str | None] = {}
+
+    def read(entity: str, timeout: float) -> str | None:
+        observed[entity] = _ha_observed_state(entity, timeout)
+        return observed[entity]
+
+    confirmed = bool(accepted) and confirm_states(accepted, expected, read)
+    complete = len(accepted) == len(set(entity_ids))
+    success = complete and confirmed
+    speech = HOME_COMMAND_ROUTING.action_completed_reply
+    if not success:
+        speech = LANG._d["ha_action_unconfirmed"] if complete else HOME_COMMAND_ROUTING.action_failed_reply
     return {
-        "success": confirmed,
-        "speech": HOME_COMMAND_ROUTING.action_completed_reply if confirmed else LANG._d["ha_action_unconfirmed"],
+        "success": success,
+        "speech": speech,
+        "confirmed": {eid for eid in accepted if observed.get(eid) == expected},
     }
 
 
@@ -1110,27 +1120,54 @@ def _current_lights() -> LightOverview:
     return light_overview(read_inventory(), LANG._d, ROOM_LIGHT_GROUPS, EXCLUDED_PREFIXES)
 
 
+def _apply_light_followup(service: Service, selected: Targets, policy: dict) -> tuple[str, str, Targets]:
+    restoring = service == "turn_on"
+    if not selected:
+        return "no_action", policy["no_restore" if restoring else "refresh"], ()
+    chat_phase("tool")
+    current = _current_lights()
+    stream = current_stream()
+    if stream is not None:
+        stream.check()
+    if restoring:
+        if not set(selected).issubset(current.inactive.union(current.targets)):
+            return "no_action", policy["restore_changed"], ()
+        selected = tuple(pair for pair in selected if pair in current.inactive)
+        if not selected:
+            return "no_action", policy["already_on"], ()
+    elif not set(selected).issubset(current.targets):
+        return "no_action", policy["refresh"], ()
+    result = _control_light_entities([eid for eid, _ in selected], service)
+    if restoring:
+        if not result["success"]:
+            return "error", policy["restore_failed"], ()
+        names = ", ".join(name for _, name in selected)
+        return "ok", policy["restored"].format(names=names), ()
+    confirmed = tuple(pair for pair in selected if pair[0] in result.get("confirmed", ()))
+    if result["success"]:
+        return "ok", result["speech"], confirmed
+    if confirmed:
+        names = ", ".join(name for _, name in confirmed)
+        return "error", policy["partial_off"].format(names=names), confirmed
+    return "error", policy["failed"], ()
+
+
 def _light_followup_response(text: str, satellite: dict) -> dict | None:
     identity = satellite["id"]
     policy = LANG._d.get("lights_on_overview", {})
-    selected = turn_off_selection(text, HOME_COMMAND_ROUTING, policy, LIGHT_REFERENCES.take(identity))
-    if selected is None:
+    command = light_followup(text, HOME_COMMAND_ROUTING, policy)
+    selected = LIGHT_REFERENCES.take(identity, command.service if command else None)
+    if command is None:
         return None
-    ack = "no_action"
-    reply = policy["refresh"]
-    if selected:
-        chat_phase("tool")
-        current = _current_lights()
-        stream = current_stream()
-        if stream is not None:
-            stream.check()
-        if set(selected).issubset(current.targets):
-            result = _control_light_entities([eid for eid, _ in selected], "turn_off")
-            ack = "ok" if result["success"] else "error"
-            reply = result["speech"] if result["success"] else policy["failed"]
+    if command.singular and len(selected) != 1:
+        selected = ()
+    ack, reply, confirmed_off = _apply_light_followup(command.service, selected, policy)
     _save_exchange(identity, text, reply)
     category = "SPEECH" if ack == "no_action" else "HA"
-    return _make_response(text, satellite["room"], reply, ack, category, False, satellite)
+    response = _make_response(text, satellite["room"], reply, ack, category, False, satellite)
+    if confirmed_off:
+        LIGHT_REFERENCES.remember(identity, text, response["reply"], confirmed_off, service="turn_on")
+    return response
 
 
 def _device_state_response(text: str, satellite: dict) -> dict | None:

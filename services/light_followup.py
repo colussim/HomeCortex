@@ -6,12 +6,13 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from threading import Lock
-from typing import Any
+from typing import Any, Literal
 
 from services.home_command_routing import HomeCommandRouting
 from services.quick_replies import normalize
 from services.thread_context import Scope, current_thread, owner, scope
 
+type Service = Literal["turn_off", "turn_on"]
 type Targets = tuple[tuple[str, str], ...]
 
 
@@ -21,6 +22,7 @@ class _Reference:
     question: str
     reply: str
     targets: Targets
+    service: Service
 
 
 class LightReferences:
@@ -30,7 +32,13 @@ class LightReferences:
         self._lock = Lock()
 
     def remember(
-        self, identity: int, question: str, reply: str, targets: Targets
+        self,
+        identity: int,
+        question: str,
+        reply: str,
+        targets: Targets,
+        *,
+        service: Service = "turn_off",
     ) -> None:
         with self._lock:
             now = self._clock()
@@ -42,7 +50,7 @@ class LightReferences:
             if len(self._pending) >= 256:
                 self._pending.pop(next(iter(self._pending)))
             self._pending[scope(identity)] = _Reference(
-                now + 120, question, reply, targets
+                now + 120, question, reply, targets, service
             )
 
     def clear(self, identity: int) -> None:
@@ -53,10 +61,10 @@ class LightReferences:
                 if owner(key) != identity
             }
 
-    def take(self, identity: int) -> Targets:
+    def take(self, identity: int, service: Service | None = "turn_off") -> Targets:
         with self._lock:
             entry = self._pending.pop(scope(identity), None)
-        if not entry or entry.expires <= self._clock():
+        if not entry or entry.service != service or entry.expires <= self._clock():
             return ()
         # History can invalidate a reference but never supply a control target.
         thread = current_thread.get()
@@ -68,12 +76,17 @@ class LightReferences:
         return entry.targets
 
 
-def turn_off_selection(
+@dataclass(frozen=True)
+class Followup:
+    service: Service
+    singular: bool = False
+
+
+def light_followup(
     text: str,
     commands: HomeCommandRouting,
     policy: Mapping[str, Any],
-    previous: Targets,
-) -> Targets | None:
+) -> Followup | None:
     phrase = normalize(text)
     for _ in range(4):
         prefix = next(
@@ -89,8 +102,11 @@ def turn_off_selection(
         phrase = phrase.removeprefix(prefix + " ")
     for suffix in commands.prefixes:
         phrase = phrase.removesuffix(" " + suffix)
-    if any(phrase == normalize(command) for command in policy.get("turn_off", ())):
-        return previous
-    if any(phrase == normalize(command) for command in policy.get("turn_off_one", ())):
-        return previous if len(previous) == 1 else ()
+    for service in ("turn_off", "turn_on"):
+        if any(phrase == normalize(command) for command in policy.get(service, ())):
+            return Followup(service)
+        if any(
+            phrase == normalize(command) for command in policy.get(service + "_one", ())
+        ):
+            return Followup(service, singular=True)
     return None

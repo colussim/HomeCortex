@@ -13,7 +13,7 @@ from services import get_ha_state as reader
 from services.config_loader import LangConfig
 from services.home_command_routing import HomeCommandRouting
 from services.home_state_routing import StateOverview, state_targets
-from services.light_followup import LightReferences, turn_off_selection
+from services.light_followup import Followup, LightReferences, light_followup
 from services.light_overview import light_overview
 from services.thread_context import ThreadContext, current_thread
 
@@ -221,19 +221,35 @@ class LightFollowupTests(unittest.TestCase):
             self.assertEqual(store.take(2), targets)
 
     def test_light_followup_requires_a_complete_command(self):
-        targets = (("light.one", "One"), ("light.two", "Two"))
-        for code, plural, singular, unrelated in [
-            ("fr", "Kira, éteins-les s’il te plaît", "Éteins-la", ["Ne les éteins pas", "Éteins les lampes du salon"]),
-            ("en", "Please turn them off", "Turn it off", ["Don't turn them off", "Turn them off tomorrow"]),
+        for code, plural, singular, restore, one, unrelated in [
+            ("fr", "Kira, éteins-les s’il te plaît", "Éteins-la", "Rallume-les", "Rallume-la",
+             ["Ne les éteins pas", "Éteins les lampes du salon", "Ne les rallume pas", "Rallume-les demain"]),
+            ("en", "Please turn them off", "Turn it off", "Turn them back on", "Switch it back on",
+             ["Don't turn them off", "Turn them off tomorrow", "Don't turn them back on"]),
         ]:
             resources = language(code)
             commands = HomeCommandRouting.from_resources(resources, ["Kira"])
             policy = resources["lights_on_overview"]
-            self.assertEqual(turn_off_selection(plural, commands, policy, targets), targets)
-            self.assertEqual(turn_off_selection(singular, commands, policy, targets), ())
-            self.assertEqual(turn_off_selection(singular, commands, policy, targets[:1]), targets[:1])
+            self.assertEqual(light_followup(plural, commands, policy), Followup("turn_off"))
+            self.assertEqual(light_followup(singular, commands, policy), Followup("turn_off", True))
+            self.assertEqual(light_followup(restore, commands, policy), Followup("turn_on"))
+            self.assertEqual(light_followup(one, commands, policy), Followup("turn_on", True))
             for text in unrelated:
-                self.assertIsNone(turn_off_selection(text, commands, policy, targets))
+                self.assertIsNone(light_followup(text, commands, policy))
+
+    def test_light_restore_requires_a_fresh_shutoff_in_the_same_scope(self):
+        now = 0.0
+        store = LightReferences(lambda: now)
+        targets = (("light.one", "One"),)
+        store.remember(1, "question", "reply", targets)
+        self.assertFalse(store.take(1, "turn_on"))
+        store.remember(1, "command", "reply", targets, service="turn_on")
+        self.assertFalse(store.take(2, "turn_on"))
+        now += 121
+        self.assertFalse(store.take(1, "turn_on"))
+        store.remember(1, "command", "reply", targets, service="turn_on")
+        self.assertFalse(store.take(1, None))
+        self.assertFalse(store.take(1, "turn_on"))
 
 
 class StateReaderTests(unittest.TestCase):

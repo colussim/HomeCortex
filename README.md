@@ -176,6 +176,13 @@ history or a restart require a new list. Kira checks the resulting states
 before reporting success. Thread references are transient and separate from
 saved memories.
 
+After that shutoff, say “Turn them back on” in the next turn of the same
+conversation within two minutes. Kira retains only individual lights with an
+accepted command and a confirmed off reading. It checks their identifiers and
+names again, skips lights already on and stops if a target cannot be verified.
+The restore command switches power on once. Brightness and color follow the
+device settings.
+
 Upgrade the Python core together with both language resources, tool descriptions
 and prompt suffixes. Merge the `lights_on_overview`, `device_state` and `ha_state_unverified`
 keys into private language files and retain household overrides. Remove obsolete

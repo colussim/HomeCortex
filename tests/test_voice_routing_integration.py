@@ -941,6 +941,112 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
         s.llm.chat.assert_not_called()
         s.llm.chat_stream.assert_not_called()
 
+    async def test_light_restore_after_voice_shutoff_never_expands_to_other_lights(self):
+        import base64
+
+        s = self.server
+        s.SATELLITES_TABLE["synthetic_one"]["is_chat"] = True
+        headers = {"X-Token": "synthetic_one"}
+        history = []
+
+        async def send(text, thread="legacy", voice=False):
+            body = {"conversation": thread, "history": history}
+            if voice:
+                s.stt.transcribe.return_value = text
+                body["audio"] = base64.b64encode(b"RIFF0000WAVE" + bytes(6500)).decode()
+                response = await self.client.post("/chat/thread/voice", headers=headers, json=body)
+                return response.json()
+            body["text"] = text
+            response = await self.client.post("/chat/thread/stream", headers=headers, json=body)
+            return json.loads(response.text.splitlines()[-1])["result"]
+
+        active = [{"entity_id": eid, "state": "on"} for eid in ("light.first", "switch.lamp", "light.last")]
+        unrelated = [{"entity_id": "light.unrelated", "state": "off"}]
+        after = [active[0], active[1] | {"state": "off"}, active[2] | {"state": "off"}]
+        read = Mock(side_effect=[active + unrelated, active + unrelated, after + unrelated])
+        loader = types.SimpleNamespace(read_inventory=read, EXCLUDED_PREFIXES=[])
+        accepted = MagicMock(status_code=200)
+        accepted.__enter__.return_value = accepted
+        s.requests.post.return_value = accepted
+        with patch.dict(sys.modules, {"services.ha_entities_loader": loader}):
+            for text, voice in (("Quelles lumières sont allumées ?", False), ("Éteins-les", True)):
+                result = await send(text, voice=voice)
+                history.append({"text": text, "reply": result["reply"]})
+            self.assertEqual(result["ha_ack"], "ok")
+            self.assertEqual(s.requests.post.call_count, 3)
+            s.requests.post.reset_mock()
+            other = await send("Rallume-les", "b220ae51-7e58-4d86-9114-922a85bd0176")
+            self.assertEqual(other["ha_ack"], "no_action")
+            s.requests.post.assert_not_called()
+            restored = await send("Rallume-les")
+            self.assertEqual(restored["ha_ack"], "ok")
+            self.assertEqual(restored["reply"], "J’ai rallumé lamp, last.")
+            replay = await send("Rallume-les", voice=True)
+            self.assertEqual(replay["ha_ack"], "no_action")
+        self.assertEqual([c.kwargs["json"]["entity_id"] for c in s.requests.post.call_args_list],
+                         ["switch.lamp", "light.last"])
+        self.assertTrue(all(c.args[0].endswith("/turn_on") for c in s.requests.post.call_args_list))
+        self.assertEqual(read.call_count, 3)
+        s.ask_home_assistant.assert_not_called()
+        s.llm.chat.assert_not_called()
+        s.llm.chat_stream.assert_not_called()
+
+    async def test_light_restore_uses_only_acknowledged_and_observed_shutoffs(self):
+        s = self.server
+        active = [{"entity_id": "light." + name, "state": "on"} for name in ("first", "second", "third")]
+        off = [item | {"state": "off"} for item in active]
+        loader = types.SimpleNamespace(read_inventory=Mock(side_effect=[active, active, off]), EXCLUDED_PREFIXES=[])
+        ok, denied = MagicMock(status_code=200), MagicMock(status_code=503)
+        ok.__enter__.return_value = ok
+        denied.__enter__.return_value = denied
+        s.requests.post.side_effect = [ok, denied, ok, ok]
+        def observe_once(entities, expected, read):
+            return all(read(eid, 1) == expected for eid in entities)
+        with (
+            patch.dict(sys.modules, {"services.ha_entities_loader": loader}),
+            patch.object(s, "_ha_observed_state", side_effect=["off", None, "on"]),
+            patch.object(s, "confirm_states", side_effect=observe_once),
+        ):
+            await self.post_turn("/chat", "Quelles lumières sont allumées ?")
+            result = (await self.post_turn("/chat", "Éteins-les")).json()
+            self.assertEqual(result["ha_ack"], "error")
+            self.assertEqual(result["reply"], "J’ai confirmé l’extinction de first uniquement.")
+            restored = (await self.post_turn("/transcribe", "Kira, rallume-la")).json()
+            self.assertEqual(restored["ha_ack"], "ok")
+            self.assertEqual(restored["reply"], "J’ai rallumé first.")
+        self.assertEqual(s.requests.post.call_count, 4)
+        self.assertEqual(s.requests.post.call_args.kwargs["json"], {"entity_id": "light.first"})
+
+    async def test_light_restore_rejects_stale_or_unavailable_targets_and_reports_failure(self):
+        s = self.server
+        policy = s.LANG._d["lights_on_overview"]
+        light = {"entity_id": "light.desk", "state": "off"}
+        loader = types.SimpleNamespace(read_inventory=Mock(), EXCLUDED_PREFIXES=[])
+        targets = (("light.desk", "desk"),)
+        with patch.dict(sys.modules, {"services.ha_entities_loader": loader}):
+            for items, message in (
+                (None, "restore_changed"),
+                ([light | {"state": "unavailable"}], "restore_changed"),
+                ([light | {"attributes": {"friendly_name": "New"}}], "restore_changed"),
+                ([light | {"state": "on"}], "already_on"),
+            ):
+                loader.read_inventory.return_value = items
+                s.LIGHT_REFERENCES.remember(-1001, "off", "done", targets, service="turn_on")
+                result = (await self.post_turn("/chat", "Rallume-les")).json()
+                self.assertEqual(result["ha_ack"], "no_action")
+                self.assertEqual(result["reply"], policy[message])
+            s.LIGHT_REFERENCES.remember(-1001, "off", "done", targets * 2, service="turn_on")
+            singular = (await self.post_turn("/chat", "Rallume-la")).json()
+            self.assertEqual(singular["ha_ack"], "no_action")
+            s.requests.post.assert_not_called()
+            loader.read_inventory.return_value = [light]
+            s.LIGHT_REFERENCES.remember(-1001, "off", "done", targets, service="turn_on")
+            s.requests.post.side_effect = RuntimeError()
+            failed = (await self.post_turn("/chat", "Rallume-les")).json()
+            self.assertEqual(failed["ha_ack"], "error")
+            self.assertEqual(failed["reply"], policy["restore_failed"])
+        s.ask_home_assistant.assert_not_called()
+
     async def test_light_followup_rechecks_targets_and_reports_failures(self):
         s = self.server
         question = "Quelles lampes sont allumées ?"

@@ -25,6 +25,7 @@ def _label(entity_id: str, attributes: dict) -> str:
 class LightOverview:
     reply: str
     targets: Targets = ()
+    inactive: frozenset[tuple[str, str]] = frozenset()
 
 
 def light_overview(
@@ -97,13 +98,18 @@ def _format(
     verified = sum(state in ("on", "off") for _, state in lights.values())
     if not verified:
         return LightOverview(messages["unavailable"])
+    inactive = frozenset(
+        (eid, name) for eid, (name, state) in lights.items() if state == "off"
+    )
     partial = missing or verified != len(lights)
     active = sorted(
         ((eid, name) for eid, (name, state) in lights.items() if state == "on"),
         key=lambda pair: pair[1].casefold(),
     )
     if not active:
-        return LightOverview(messages["none_verified" if partial else "none"])
+        return LightOverview(
+            messages["none_verified" if partial else "none"], inactive=inactive
+        )
     shown = active[:_MAX_NAMES]
     labels = [name for _, name in shown]
     unique = len({label.casefold() for label in labels}) == len(labels)
@@ -115,4 +121,4 @@ def _format(
     reply = messages[key].format(count=len(active), names=", ".join(labels))
     if partial and "partial_single" not in messages:
         reply += " " + messages["partial"]
-    return LightOverview(reply, tuple(shown) if unique else ())
+    return LightOverview(reply, tuple(shown) if unique else (), inactive)
