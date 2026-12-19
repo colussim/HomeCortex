@@ -13,7 +13,9 @@ from services import get_ha_state as reader
 from services.config_loader import LangConfig
 from services.home_command_routing import HomeCommandRouting
 from services.home_state_routing import StateOverview, state_targets
-from services.light_overview import lights_on_reply
+from services.light_followup import LightReferences, turn_off_selection
+from services.light_overview import light_overview
+from services.thread_context import ThreadContext, current_thread
 
 
 def language(code):
@@ -126,7 +128,7 @@ class LightOverviewTests(unittest.TestCase):
         self.resources = language("en")
 
     def reply(self, items, *members):
-        return lights_on_reply(items, self.resources, {"room": list(members)}, ["light.hidden"])
+        return light_overview(items, self.resources, {"room": list(members)}, ["light.hidden"]).reply
 
     def test_light_members_and_switches_are_counted_once(self):
         items = [
@@ -154,16 +156,84 @@ class LightOverviewTests(unittest.TestCase):
             self.assertEqual(self.reply(items), "I could not check the lights in Home Assistant.")
         self.assertEqual(self.reply([off]), "No lights are on.")
         self.assertEqual(self.reply([off, unknown]),
-                         "None of the lights I could check are on. Some lights could not be checked.")
+                         "None of the lights I could check are on.")
         self.assertEqual(self.reply([off | {"state": "on"}], "switch.missing"),
-                         "One light is on: desk. Some lights could not be checked.")
+                         "Of the lights I could check, one is on: desk.")
+
+    def test_light_selection_filters_other_devices_and_opaque_groups(self):
+        items = [
+            {"entity_id": "light.panel", "state": "on", "attributes": {"friendly_name": "Test Screen"}},
+            {"entity_id": "light.diffuseur", "state": "on", "attributes": {"friendly_name": "Lightbulb"}},
+            {"entity_id": "switch.standby_led", "state": "on"},
+            {"entity_id": "switch.led", "state": "on"},
+            {"entity_id": "light.group", "state": "on", "attributes": {"entity_id": ["light.missing"]}},
+            {"entity_id": "light.desk", "state": "on"},
+        ]
+        for code in ("en", "fr"):
+            result = light_overview(items, language(code), {"office": ["switch.standby_led"]}, [])
+            self.assertEqual(result.targets, (("light.desk", "desk"),))
+            self.assertIn("desk", result.reply)
+            self.assertNotIn("Screen", result.reply)
+        items.append({"entity_id": "light.other", "state": "on", "attributes": {"friendly_name": "DESK"}})
+        self.assertFalse(light_overview(items, self.resources, {}, []).targets)
 
     def test_light_overview_bounds_spoken_list(self):
         items = [{"entity_id": f"light.lamp_{n}", "state": "on"} for n in range(40)]
         reply = self.reply(items)
+        targets = light_overview(items, self.resources, {}, []).targets
+        self.assertEqual(len(targets), 30)
+        self.assertTrue(all(name in reply for _, name in targets))
         self.assertEqual(reply.count("lamp "), 30)
         self.assertTrue(reply.startswith("40 lights are on"))
         self.assertTrue(reply.endswith("and 10 more."))
+
+
+class LightFollowupTests(unittest.TestCase):
+    def test_light_reference_expires_and_is_consumed_once(self):
+        now = 10.0
+        store = LightReferences(lambda: now)
+        targets = (("light.one", "One"),)
+        store.remember(1, "question", "reply", targets)
+        self.assertFalse(store.take(2))
+        self.assertEqual(store.take(1), targets)
+        self.assertFalse(store.take(1))
+        store.remember(1, "question", "reply", targets)
+        now += 120
+        self.assertFalse(store.take(1))
+        for identity in range(257):
+            store.remember(identity, "question", "reply", targets)
+        self.assertFalse(store.take(0))
+        self.assertEqual(store.take(256), targets)
+
+    def test_light_reference_rejects_mismatched_history_and_admin_clear(self):
+        store = LightReferences()
+        targets = (("light.one", "One"),)
+        thread = ThreadContext("legacy", [])
+        with current_thread.set(thread):
+            store.remember(1, "question", "reply", targets)
+            self.assertFalse(store.take(1))
+            thread.history.extend([{"role": "user", "content": "question"},
+                                   {"role": "assistant", "content": "reply"}])
+            store.remember(1, "question", "reply", targets)
+            store.remember(2, "question", "reply", targets)
+            store.clear(1)
+            self.assertFalse(store.take(1))
+            self.assertEqual(store.take(2), targets)
+
+    def test_light_followup_requires_a_complete_command(self):
+        targets = (("light.one", "One"), ("light.two", "Two"))
+        for code, plural, singular, unrelated in [
+            ("fr", "Kira, éteins-les s’il te plaît", "Éteins-la", ["Ne les éteins pas", "Éteins les lampes du salon"]),
+            ("en", "Please turn them off", "Turn it off", ["Don't turn them off", "Turn them off tomorrow"]),
+        ]:
+            resources = language(code)
+            commands = HomeCommandRouting.from_resources(resources, ["Kira"])
+            policy = resources["lights_on_overview"]
+            self.assertEqual(turn_off_selection(plural, commands, policy, targets), targets)
+            self.assertEqual(turn_off_selection(singular, commands, policy, targets), ())
+            self.assertEqual(turn_off_selection(singular, commands, policy, targets[:1]), targets[:1])
+            for text in unrelated:
+                self.assertIsNone(turn_off_selection(text, commands, policy, targets))
 
 
 class StateReaderTests(unittest.TestCase):

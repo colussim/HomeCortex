@@ -46,6 +46,8 @@ from services.home_state_routing import StateOverview, state_targets
 from services.inference_profile import is_text_chat, spoken_summary, text_chat
 from services.inference_progress import notify_inference_started
 from services.information_routing import requires_search
+from services.light_followup import LightReferences, turn_off_selection
+from services.light_overview import LightOverview, light_overview
 from services.natural_memory import Assertion, MemoryPolicy, NaturalMemory, person_names
 from services.quick_replies import QuickReplies
 from services.request_scheduler import (
@@ -82,6 +84,7 @@ HOME_COMMAND_ROUTING = HomeCommandRouting.from_resources(
 
 # Persistent state must be available before context construction and warm-up.
 memory.init()
+LIGHT_REFERENCES = LightReferences()
 NATURAL_MEMORY = NaturalMemory()
 SEMANTIC_MEMORY = SemanticMemory()
 atexit.register(memory.close)
@@ -1101,6 +1104,35 @@ def _explicit_memory_response(user_text: str, satellite: dict) -> dict | None:
     return response
 
 
+def _current_lights() -> LightOverview:
+    from services.ha_entities_loader import EXCLUDED_PREFIXES, read_inventory
+
+    return light_overview(read_inventory(), LANG._d, ROOM_LIGHT_GROUPS, EXCLUDED_PREFIXES)
+
+
+def _light_followup_response(text: str, satellite: dict) -> dict | None:
+    identity = satellite["id"]
+    policy = LANG._d.get("lights_on_overview", {})
+    selected = turn_off_selection(text, HOME_COMMAND_ROUTING, policy, LIGHT_REFERENCES.take(identity))
+    if selected is None:
+        return None
+    ack = "no_action"
+    reply = policy["refresh"]
+    if selected:
+        chat_phase("tool")
+        current = _current_lights()
+        stream = current_stream()
+        if stream is not None:
+            stream.check()
+        if set(selected).issubset(current.targets):
+            result = _control_light_entities([eid for eid, _ in selected], "turn_off")
+            ack = "ok" if result["success"] else "error"
+            reply = result["speech"] if result["success"] else policy["failed"]
+    _save_exchange(identity, text, reply)
+    category = "SPEECH" if ack == "no_action" else "HA"
+    return _make_response(text, satellite["room"], reply, ack, category, False, satellite)
+
+
 def _device_state_response(text: str, satellite: dict) -> dict | None:
     targets = state_targets(
         text, LANG._d, HOME_COMMAND_ROUTING, HA_ENTITY_ID_MAP, HA_ALIAS_MAP, ROOM_LIGHT_GROUPS,
@@ -1109,17 +1141,13 @@ def _device_state_response(text: str, satellite: dict) -> dict | None:
         return None
     policy = LANG._d["device_state"]
     reply = policy["clarify"]
+    overview = None
     if targets:
         chat_phase("tool")
         try:
             if targets is StateOverview.LIGHTS_ON:
-                from services.ha_entities_loader import (
-                    EXCLUDED_PREFIXES,
-                    read_inventory,
-                )
-                from services.light_overview import lights_on_reply
-
-                reply = lights_on_reply(read_inventory(), LANG._d, ROOM_LIGHT_GROUPS, EXCLUDED_PREFIXES)
+                overview = _current_lights()
+                reply = overview.reply
             else:
                 from services.get_ha_state import run
 
@@ -1132,7 +1160,10 @@ def _device_state_response(text: str, satellite: dict) -> dict | None:
         stream.check()
     identity = satellite["id"]
     _save_exchange(identity, text, reply)
-    return _make_response(text, satellite["room"], reply, "no_action", "SPEECH", not targets, satellite)
+    response = _make_response(text, satellite["room"], reply, "no_action", "SPEECH", not targets, satellite)
+    if overview and overview.targets:
+        LIGHT_REFERENCES.remember(identity, text, response["reply"], overview.targets)
+    return response
 
 
 def _natural_memory_response(user_text: str, satellite: dict) -> dict | None:
@@ -1176,6 +1207,7 @@ def _natural_memory_response(user_text: str, satellite: dict) -> dict | None:
 def _clear_conversation(identity: int) -> None:
     SEMANTIC_MEMORY.invalidate((identity,), lambda: CONVERSATION_MEMORY.clear(identity))
     NATURAL_MEMORY.discard_pending(identity)
+    LIGHT_REFERENCES.clear(identity)
 
 
 def _record_learning_turn(satellite: dict, response: dict, version: int) -> None:
@@ -1238,6 +1270,9 @@ def _process_audio_turn(audio_data: bytes, satellite: dict) -> dict:
             logging.getLogger(__name__).info("Nonconversational voice transcription ignored")
             return {"status": "ignored", "reason": "noise"}
 
+        followup = _light_followup_response(user_text, satellite)
+        if followup is not None:
+            return followup
         explicit = _explicit_memory_response(user_text, satellite)
         if explicit is not None:
             return explicit
@@ -1805,6 +1840,9 @@ def _run_pipeline_turn(user_text: str, satellite: dict) -> dict:
     room   = satellite["room"]
     lower  = user_text.lower()
 
+    followup = _light_followup_response(user_text, satellite)
+    if followup is not None:
+        return followup
     explicit = _explicit_memory_response(user_text, satellite)
     if explicit is not None:
         return explicit

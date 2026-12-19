@@ -163,9 +163,18 @@ that a device is off. Restart the core after renaming devices or changing aliase
 
 Ask “Which lights are on?” in chat or by voice to check the whole home.
 Each request uses one fresh Home Assistant inventory. Kira lists lights that
-are on, skips groups already represented by their members and flags incomplete
-readings. The count includes room lighting switches and switches identified by
-a configured lighting keyword. Long answers name up to 30 lights.
+are on, skips aggregate groups and qualifies partial readings. The count includes
+room lighting switches and switches identified by a lighting keyword. The
+language resources exclude screens, diffusers and indicators by name and ID.
+A switch labeled only as an LED no longer qualifies by keyword.
+
+Say “Turn them off” as the next turn in the same conversation within two
+minutes. Kira checks the exact identifiers and labels again and sends commands
+only for lights named in that answer (up to 30). A light switched on later
+is never added. Ambiguous labels, an expired or changed selection, missing
+history or a restart require a new list. Kira checks the resulting states
+before reporting success. Thread references are transient and separate from
+saved memories.
 
 Upgrade the Python core together with both language resources, tool descriptions
 and prompt suffixes. Merge the `lights_on_overview`, `device_state` and `ha_state_unverified`

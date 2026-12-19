@@ -900,6 +900,72 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
         s.llm.chat.assert_not_called()
         s.llm.chat_stream.assert_not_called()
 
+    async def test_light_followup_from_stream_to_voice_is_limited_to_the_same_thread_and_list(self):
+        import base64
+
+        s = self.server
+        s.SATELLITES_TABLE["synthetic_one"]["is_chat"] = True
+        headers = {"X-Token": "synthetic_one"}
+        question = "Quelles lumières sont allumées ?"
+        s.stt.transcribe.return_value = "Kira, éteins-les."
+        audio = base64.b64encode(b"RIFF0000WAVE" + bytes(6500)).decode()
+        original = [
+            {"entity_id": "light.one", "state": "on"},
+            {"entity_id": "switch.lamp", "state": "on"},
+            {"entity_id": "light.screen", "state": "on"},
+            {"entity_id": "light.pending", "state": "unavailable"},
+        ]
+        latest = original + [{"entity_id": "light.later", "state": "on"}]
+        read = Mock(side_effect=[original, latest])
+        loader = types.SimpleNamespace(read_inventory=read, EXCLUDED_PREFIXES=[])
+        s.requests.post.return_value.__enter__ = Mock(return_value=Mock(status_code=200))
+        s.requests.post.return_value.__exit__ = Mock(return_value=False)
+        with patch.dict(sys.modules, {"services.ha_entities_loader": loader}):
+            response = await self.client.post("/chat/thread/stream", headers=headers, json={
+                "text": question, "conversation": "legacy", "history": [],
+            })
+            reply = json.loads(response.text.splitlines()[-1])["result"]["reply"]
+            self.assertEqual(reply, "Parmi les éclairages vérifiés, 2 lumières sont allumées : lamp, one.")
+            payload = {"history": [{"text": question, "reply": reply}], "audio": audio}
+            for thread, ack in (("b220ae51-7e58-4d86-9114-922a85bd0176", "no_action"),
+                                ("legacy", "ok"), ("legacy", "no_action")):
+                voice = await self.client.post("/chat/thread/voice", headers=headers,
+                                               json=payload | {"conversation": thread})
+                self.assertEqual(voice.json()["ha_ack"], ack)
+        self.assertEqual(read.call_count, 2)
+        self.assertEqual([c.kwargs["json"]["entity_id"] for c in s.requests.post.call_args_list],
+                         ["switch.lamp", "light.one"])
+        self.assertTrue(all(c.args[0].endswith("/turn_off") for c in s.requests.post.call_args_list))
+        self.assertEqual(s.requests.get.call_count, 2)
+        s.ask_home_assistant.assert_not_called()
+        s.llm.chat.assert_not_called()
+        s.llm.chat_stream.assert_not_called()
+
+    async def test_light_followup_rechecks_targets_and_reports_failures(self):
+        s = self.server
+        question = "Quelles lampes sont allumées ?"
+        light = {"entity_id": "light.one", "state": "on"}
+        loader = types.SimpleNamespace(read_inventory=Mock(), EXCLUDED_PREFIXES=[])
+        with patch.dict(sys.modules, {"services.ha_entities_loader": loader}):
+            for inventory in (None, [light | {"state": "off"}],
+                              [light | {"attributes": {"friendly_name": "Changed"}}]):
+                loader.read_inventory.side_effect = [[light], inventory]
+                await self.post_turn("/chat", question)
+                result = await self.post_turn("/chat", "Éteins-les")
+                self.assertEqual(result.json()["ha_ack"], "no_action")
+            loader.read_inventory.side_effect = [[light], [light], [light]]
+            await self.post_turn("/chat", question)
+            await self.post_turn("/chat", "Bonjour")
+            result = await self.post_turn("/chat", "Éteins-les")
+            self.assertEqual(result.json()["ha_ack"], "no_action")
+            s.requests.post.assert_not_called()
+            s.requests.post.side_effect = RuntimeError()
+            await self.post_turn("/chat", question)
+            result = await self.post_turn("/chat", "Éteins-la")
+            self.assertEqual(result.json()["ha_ack"], "error")
+            self.assertEqual(result.json()["reply"], s.LANG._d["lights_on_overview"]["failed"])
+        s.ask_home_assistant.assert_not_called()
+
     async def test_group_state_preserves_distinct_answers(self):
         self.server.ROOM_LIGHT_GROUPS = {"lampes salon": ["switch.main", "light.tree"]}
         reader = Mock(side_effect=["Main is on.", "Tree is off."])
