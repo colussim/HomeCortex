@@ -10,7 +10,9 @@ from pathlib import Path
 
 import yaml
 
-from services.voice_context import VoiceFocus
+from services.chat_stream import streaming_chat
+from services.voice_context import VoiceFocus, general_topic
+from services.voice_sentences import VoiceSentences
 from tests.test_chat_stream import endpoint_fixture
 from tests.test_memory_persistence import load_memory
 
@@ -36,6 +38,27 @@ def transcript():
 
 
 class VoiceContextTests(unittest.TestCase):
+    def test_general_topics_exclude_ambiguous_requests(self):
+        rules = resources("en")
+        markers = rules["semantic_memory"]["personal_markers"]
+        for question, expected in [
+            ("Tell me a story about a fox", True),
+            ("Explain gravity!", True),
+            ("Tell me about me", False),
+            ("Tell me why I like storms", False),
+            ("Tell me about Sam", False),
+            ("Describe my trip", False),
+            ("Describe exactly what happened", False),
+            ("Tell me a story. Sam likes cats.", False),
+            ("Continue", False),
+            ("Describe " + "snow " * 50, False),
+            ("An assertion", False),
+        ]:
+            with self.subTest(question=question):
+                self.assertEqual(
+                    general_topic(question, rules, ["Sam"], markers), expected
+                )
+
     def test_selection_keeps_original_notes_scope_and_latest_changes(self):
         with tempfile.TemporaryDirectory() as d:
             store = load_memory(Path(d) / "memory.db")
@@ -109,6 +132,75 @@ class VoiceContextTests(unittest.TestCase):
 
 
 class VoiceRoutingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_only_general_spoken_requests_skip_semantic_inference(self):
+        async with endpoint_fixture() as (server, _):
+            server.KIRA._d.setdefault("memory", {})["natural"] = {
+                "enabled": True,
+                "semantic": True,
+                "shared_channels": [-1001, -1002],
+            }
+            server.PERSONAS._d["family"] = {"names": ["camille"]}
+            satellite = {"id": -1001, "room": "Test"}
+            extract = server.llm.extract_memory
+            extract.return_value = {"content": json.dumps({"evidence": []})}
+            with streaming_chat(VoiceSentences()):
+                for query in [
+                    "Explique-moi les arcs-en-ciel.",
+                    "Raconte-moi une histoire de renard.",
+                ]:
+                    self.assertIsNone(server._natural_memory_response(query, satellite))
+                extract.assert_not_called()
+                for query in [
+                    "Explique pourquoi j'aime les chats.",
+                    "Raconte une aventure de Camille.",
+                    "Explique mon choix.",
+                    "Raconte une histoire. Je joue du piano.",
+                ]:
+                    extract.reset_mock()
+                    server._natural_memory_response(query, satellite)
+                    extract.assert_called_once()
+                extract.reset_mock()
+                server._natural_memory_response(
+                    "Explique la gravité", dict(satellite, speaker="Sam")
+                )
+                extract.assert_called_once()
+            extract.reset_mock()
+            server._natural_memory_response("Explique la gravité", satellite)
+            extract.assert_called_once()
+
+    async def test_shared_prefix_excludes_volatile_context_and_never_reuses_notes(self):
+        async with endpoint_fixture() as (server, _):
+            history = transcript()[:2]
+
+            def prompt(room, date, facts="", speaker=""):
+                return server.CONVERSATION_CONTEXT.messages(
+                    user_text="Explain more",
+                    satellite={"room": room, "speaker": speaker},
+                    history=history,
+                    memory_context=facts,
+                    date=date,
+                    spoken=True,
+                    direct_instruction="Speak naturally.",
+                )
+
+            first = prompt("Hall", "Morning")
+            second = prompt("Office", "Evening")
+            self.assertEqual(first[:-2], second[:-2])
+            self.assertEqual(second[1:-2], history)
+            self.assertEqual(
+                json.loads(second[-2]["content"]),
+                {"room": "Office", "location": "Office", "date": "Evening"},
+            )
+            self.assertEqual(second[-1], {"role": "user", "content": "Explain more"})
+            self.assertIn("Do not recover removed memories", first[0]["content"])
+            self.assertIn(
+                "Fresh note", prompt("Hall", "Morning", "Fresh note")[1]["content"]
+            )
+            self.assertIn(
+                "SPEAKER", prompt("Hall", "Morning", speaker="Sam")[1]["content"]
+            )
+            self.assertEqual(first, prompt("Hall", "Morning"))
+
     async def test_specialization_keeps_memory_rules_and_protects_identity(self):
         async with endpoint_fixture() as (server, _):
             rows = transcript()

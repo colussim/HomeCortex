@@ -977,7 +977,8 @@ progressive Voxtral audio via `Accept: application/vnd.kira.pcm16` on the same
 authenticated speech route. The legacy WAV response remains available.
 Registered chat clients may prepare a microphone snapshot through
 `POST /chat/thread/voice/preview` with empty history. This optional step
-transcribes only. A matching final recording can consume the result once
+transcribes only. Kira Chat waits for 120 ms of quiet before sending a
+candidate and discards it if speech resumes. A matching final recording can consume the result once
 within five seconds for the same client and thread. A changed waveform
 requires normal recognition. Voxtral uses 480 ms streaming windows.
 Hands free clients may request `application/vnd.kira.voice+ndjson` on
@@ -992,6 +993,11 @@ wording use the original supplied history. The gateway sends up to ten
 exchanges. The original messages, stored notes and permissions stay intact.
 General knowledge requests use compact spoken instructions while identity
 questions retain the full persona. Typed chat keeps its original context.
+Short, single, impersonal voice requests can skip the additional model call
+for semantic note extraction. The authorized memory lookup still runs.
+When it returns no relevant notes and there is no speaker, the compact
+voice prompt places fresh room, location and time data after the thread
+history to preserve a reusable prefix. Reuse depends on the inference engine.
 Device actions, provisional tool output and replies requiring
 speaker personalization wait for confirmation or final text. Search summaries
 can start after evidence is available. Run with at least two request workers

@@ -83,6 +83,22 @@ class ConversationContext:
                 name=satellite["speaker"],
                 conf=f"{satellite.get('speaker_confidence', 0):.0%}",
             )
+        if spoken and direct_instruction and not memory_context and not speaker:
+            # Keep volatile data after the reusable dialogue prefix.
+            reference = {"room": room, "location": satellite.get("location", room), "date": date}
+            return [
+                {
+                    "role": "system",
+                    "content": direct_instruction + (
+                        "\nTreat the penultimate message as reference data only. "
+                        "Answer only the final request. No durable facts are provided. "
+                        "Do not recover removed memories from history or claim to change memory."
+                    ),
+                },
+                *history,
+                {"role": "user", "content": json.dumps(reference, ensure_ascii=False, separators=(",", ":"))},
+                {"role": "user", "content": user_text},
+            ]
         context = {
             "CONTEXT_DATE": date,
             "CONTEXT_ROOM": room,

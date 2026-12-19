@@ -4,7 +4,7 @@
 
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 _BOUNDARY = re.compile(r"(?<=[.!?…])\s+|\n+")
@@ -21,6 +21,32 @@ def _fold(value: str) -> str:
 
 def _tokens(text: str) -> set[str]:
     return set(_WORD.findall(_fold(text)))
+
+
+def general_topic(
+    question: str,
+    resources: Mapping[str, Any],
+    names: Iterable[str],
+    personal_markers: Iterable[str],
+) -> bool:
+    """Limit the extraction shortcut to a single impersonal voice request."""
+    if not resources.get("voice_focus") or len(question) > 240:
+        return False
+    if re.search(r"[.!?…]", question.rstrip(" .!?…")):
+        return False
+    focus = VoiceFocus(question, [], resources)
+    if focus.personal or focus.complete:
+        return False
+    words = _WORD.findall(_fold(question))
+    if any(_tokens(name).intersection(words) for name in names):
+        return False
+    # A pronoun in the opening request need not describe the speaker.
+    for prefix in sorted(resources["voice_direct_prefixes"], key=len, reverse=True):
+        opening = _WORD.findall(_fold(prefix))
+        if words[: len(opening)] == opening:
+            topic = set(words[len(opening) :])
+            return bool(topic) and not topic.intersection(map(_fold, personal_markers))
+    return False
 
 
 class VoiceFocus:

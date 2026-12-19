@@ -61,7 +61,7 @@ from services.semantic_memory import SelectedMemory, SemanticMemory, select_evid
 from services.spoken_response import spoken_text
 from services.stage_timing import observation, record_model, timed
 from services.thread_context import current_thread, scope
-from services.voice_context import VoiceFocus
+from services.voice_context import VoiceFocus, general_topic
 from services.voice_input_filter import VoiceInputFilter
 from services.voice_preview import VoicePreviews
 from services.voice_sentences import VoiceSentences, direct_answer
@@ -1289,6 +1289,14 @@ def _natural_memory_response(user_text: str, satellite: dict) -> dict | None:
             return None
         request = SEMANTIC_MEMORY.prepare(scope(identity), user_text, NATURAL_MEMORY.subject(scope(identity), subject), names, LANG._d)
         if request is not None:
+            if (
+                isinstance(current_stream(), VoiceSentences)
+                and not satellite.get("speaker")
+                and direct_answer(user_text, LANG._d, [*HA_ALIAS_MAP, *HA_ROOMS])
+                and not requires_search(user_text, LANG._d)
+                and general_topic(user_text, LANG._d, [*names, *PERSONAS.family_names], request.personal_markers)
+            ):
+                return None
             try:
                 notify_inference_started()
                 extracted = LOCAL_LLM_WORKER.call(llm.extract_memory, request.messages())
