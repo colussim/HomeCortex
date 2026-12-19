@@ -6,7 +6,7 @@
 import asyncio
 import logging
 import sqlite3
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import suppress
 
 from starlette.exceptions import HTTPException
@@ -18,9 +18,9 @@ PCM_TYPE = "application/vnd.kira.pcm16"
 Emitter = Callable[[bytes], None]
 
 
-def speech_response(
+def speech_frames(
     operation: Callable[[Emitter], Awaitable[None]],
-) -> StreamingResponse:
+) -> AsyncGenerator[bytes]:
     queue = ChatStream()
 
     def emit(pcm: bytes) -> None:
@@ -44,7 +44,7 @@ def speech_response(
                 "Speech stream interrupted", extra={"error_type": type(error).__name__}
             )
 
-    async def frames() -> AsyncIterator[bytes]:
+    async def frames() -> AsyncGenerator[bytes]:
         task = asyncio.create_task(produce())
         try:
             while True:
@@ -62,8 +62,14 @@ def speech_response(
             with suppress(asyncio.CancelledError):
                 await task
 
+    return frames()
+
+
+def speech_response(
+    operation: Callable[[Emitter], Awaitable[None]],
+) -> StreamingResponse:
     return StreamingResponse(
-        frames(),
+        speech_frames(operation),
         media_type=PCM_TYPE,
         headers={
             "Cache-Control": "no-store",

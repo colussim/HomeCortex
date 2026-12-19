@@ -966,7 +966,20 @@ The voice keeps a tempo of 0.95. Local time selects brighter equalization
 from 06:00, neutral from 11:00, warmer from 18:00 and softer from 22:00.
 The cache distinguishes each period and synthesis mode. Kira Chat can request
 progressive Voxtral audio via `Accept: application/vnd.kira.pcm16` on the same
-authenticated speech route. The legacy WAV response remains available. Each
+authenticated speech route. The legacy WAV response remains available.
+Hands free clients may request `application/vnd.kira.voice+ndjson` on
+`POST /chat/thread/voice`. For eligible conversational questions the model
+produces a direct answer without tools. Complete sentences can then reach
+Voxtral while the remaining text is still being generated. Keep the
+`voice_direct_prefixes` and `voice_live_terms` locale resources synchronized
+with the server. Device actions, provisional tool output and replies requiring
+speaker personalization wait for confirmation or final text. Search summaries
+can start after evidence is available. Run with at least two request workers
+for concurrent text and audio generation. Negotiated voice requests use
+the spoken summary inference profile. Set `llm.spoken_summary_ollama_think`
+to false for models whose reasoning exhausts the spoken answer budget.
+Never resubmit a recording to retry
+playback. Each
 request uses a continuous tempo and tone filter. Only complete streams are
 cached. Clients should schedule decoded samples with a short initial reserve.
 French search replies use the localized evidence prompt even when the search

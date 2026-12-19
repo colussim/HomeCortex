@@ -61,11 +61,13 @@ from services.spoken_response import spoken_text
 from services.stage_timing import observation, record_model, timed
 from services.thread_context import current_thread, scope
 from services.voice_input_filter import VoiceInputFilter
+from services.voice_sentences import VoiceSentences, direct_answer
 from transport.chat_memory import memory_change
 from transport.chat_response import chat_response
 from transport.inference_response import inference_response
 from transport.speech_response import PCM_TYPE, speech_response
 from transport.thread_request import read_thread
+from transport.voice_response import VOICE_TYPE, voice_response
 
 # ------------------------- Centralized YAML configuration ------------------------- 
 # Loaded before all everything else — provides KIRA, LANG, PERSONAS, PHONETIC, ROOM_GROUPS
@@ -387,6 +389,8 @@ MOTS_KIRA = PERSONAS.assistant_variants
 def _chat_llm(messages, tools=None):
     notify_inference_started()
     stream = current_stream()
+    if isinstance(stream, VoiceSentences):
+        stream.enabled = not tools
     if stream is not None:
         chat_phase("thinking")
         operation = lambda: llm.chat_stream(messages, tools, stream)
@@ -913,12 +917,18 @@ def router_llm(user_text: str, satellite: dict) -> tuple[str, str, bool]:
         memory_context=memory_context, date=now, spoken=not is_text_chat(),
     )
 
+    stream = current_stream()
+    if isinstance(stream, VoiceSentences):
+        stream.personalized = bool(satellite.get("speaker")) or HOME_COMMAND_ROUTING.is_command(user_text)
     if search_required:
         return _execute_tools({"tool_calls": [{"function": {
             "name": "web_search", "arguments": {"query": user_text},
         }}]}, messages, sat_id)
 
-    response = _chat_llm(messages, tools=KIRA_TOOLS)
+    direct = isinstance(stream, VoiceSentences) and not stream.personalized and direct_answer(
+        user_text, LANG._d, [*HA_ALIAS_MAP, *HA_ROOMS]
+    )
+    response = _chat_llm(messages, tools=None if direct else KIRA_TOOLS)
 
     # ── Case 1: LLM wants to use a tool ──
     if response.get("tool_calls"):
@@ -1455,6 +1465,8 @@ def _process_audio_turn(audio_data: bytes, satellite: dict) -> dict:
                 print(f"  ⏱ LLM total      : {_time.time()-_t0:.2f}s → category={category}")
             except (ImportError, OSError, RuntimeError, ValueError, TypeError, KeyError, sqlite3.Error, HTTPError, ResponseError, subprocess.SubprocessError) as e:
                 report_failure("Optional inference operation failed", e)
+                if isinstance(current_stream(), VoiceSentences):
+                    raise
                 category = "SPEECH"
 
         if not reply_content:
@@ -1803,6 +1815,14 @@ async def threaded_chat(request: Request) -> Response:
                 return await _dispatch(identity, _run_pipeline, content, satellite)
 
     if isinstance(content, bytes):
+        if request.headers.get("accept") == VOICE_TYPE and tts_backend.backend_name() == "voxtral":
+            return voice_response(
+                process,
+                lambda text: spoken_text(text, LANG._d),
+                lambda text, emit: _dispatch(
+                    ("voice-output", identity), TTS_WORKER.call, tts_backend.stream_pcm, text, emit,
+                ),
+            )
         return JSONResponse(await process())
     return chat_response(process)
 

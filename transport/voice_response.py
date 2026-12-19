@@ -1,0 +1,101 @@
+# Author: Emmanuel COLUSSI
+# Copyright (c) 2026 Emmanuel COLUSSI
+# SPDX-License-Identifier: MIT
+
+
+import asyncio
+import base64
+import json
+import logging
+import time
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import aclosing, suppress
+from typing import Any
+
+from starlette.responses import StreamingResponse
+
+from services.chat_stream import streaming_chat
+from services.inference_profile import spoken_summary
+from services.voice_sentences import VoiceSentences
+from transport.speech_response import Emitter, speech_frames
+
+VOICE_TYPE = "application/vnd.kira.voice+ndjson"
+
+
+async def _audio(
+    text: str, synthesize: Callable[[str, Emitter], Awaitable[None]]
+) -> AsyncGenerator[bytes]:
+    async with aclosing(speech_frames(lambda emit: synthesize(text, emit))) as frames:
+        async for block in frames:
+            if len(block) == 4:
+                return
+            yield block[4:]
+    raise RuntimeError("Incomplete sentence audio")
+
+
+def voice_response(
+    operation: Callable[[], Awaitable[dict[str, Any]]],
+    spoken: Callable[[str], str],
+    synthesize: Callable[[str, Emitter], Awaitable[None]],
+) -> StreamingResponse:
+    stream = VoiceSentences()
+    started = time.monotonic()
+    timing: dict[str, int] = {}
+
+    async def produce() -> None:
+        # Keep the prediction budget for audible text in this request only.
+        with streaming_chat(stream), spoken_summary():
+            result = await operation()
+        timing["text_ms"] = round((time.monotonic() - started) * 1000)
+        await asyncio.to_thread(stream.finish, result, spoken(result.get("reply", "")))
+
+    async def events() -> AsyncGenerator[bytes]:
+        producer = asyncio.create_task(produce())
+        interrupted = False
+        total = 0
+        try:
+            while True:
+                item = await asyncio.to_thread(stream.receive)
+                if item is None:
+                    if producer.done() and stream.events.empty():
+                        await producer
+                        return
+                    continue
+                if "result" in item:
+                    if total:
+                        item["timing"] = timing
+                    if interrupted:
+                        item["interrupted"] = True
+                    yield (json.dumps(item, ensure_ascii=False) + "\n").encode()
+                    return
+                if interrupted:
+                    continue
+                try:
+                    async with aclosing(_audio(item["sentence"], synthesize)) as audio:
+                        async for block in audio:
+                            if not total:
+                                timing["audio_ms"] = round(
+                                    (time.monotonic() - started) * 1000
+                                )
+                            total += len(block)
+                            if total > 180 * 48000:
+                                raise ValueError("Voice response exceeds limit")
+                            yield b'{"pcm":"' + base64.b64encode(block) + b'"}\n'
+                except OSError, RuntimeError, ValueError:
+                    interrupted = True
+                    logging.getLogger(__name__).warning("Voice playback interrupted")
+        finally:
+            stream.cancelled.set()
+            producer.cancel()
+            with suppress(asyncio.CancelledError):
+                await producer
+
+    return StreamingResponse(
+        events(),
+        media_type=VOICE_TYPE,
+        headers={
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
