@@ -687,7 +687,7 @@ The long-term objective is to create lightweight edge-native voice nodes optimiz
 
 - 🎤 **Low-latency local speech recognition** using Whisper MLX optimized for Apple Silicon
 - 🧠 **Fully local LLM inference** powered by Ollama (`qwen2.5:3b` recommended)
-- 🔊 **Natural speech synthesis** with Piper (local) or ElevenLabs (cloud)
+- 🔊 **Natural speech synthesis** with Piper or Voxtral locally, or ElevenLabs in the cloud
 - 🏠 **Home Assistant integration** for contextual device control and state retrieval
 - 🎙️ **Speaker identification** using pyannote.audio for personalized interactions
 - 💬 **Integrated web dashboard and chat** with a Go Control Plane and React UI
@@ -933,7 +933,41 @@ HF_TOKEN="hf_..."
 
 The `models/` directory holds local TTS assets — no internet connection required at inference time.
 
-### Piper (recommended)
+### Voxtral on Apple Silicon
+
+The optional French voice uses Voxtral 4B TTS 2603 in four bit MLX format.
+Review the [model and voice license](https://huggingface.co/mistralai/Voxtral-4B-TTS-2603)
+before use. The weights are separate from application code. This profile requires
+Apple Silicon, Python 3.14 and FFmpeg at `/opt/homebrew/bin/ffmpeg`.
+
+From the runtime root, prepare an isolated worker with
+`python3.14 -m venv models/voxtral/runtime` and
+`models/voxtral/runtime/bin/python -m pip install -r requirements/voxtral-macos-arm64-py314.lock`.
+Install the verified contents of
+[the pinned MLX conversion](https://huggingface.co/mlx-community/Voxtral-4B-TTS-2603-mlx-4bit/tree/f98fc91b9cb5adc7dab56102c690458276c14c6a)
+in `models/voxtral/weights`, including the tokenizer and
+`voice_embedding/fr_female.safetensors`. Never install these packages into the Core
+environment. Keep model files outside Git.
+
+Back up the active settings and databases. Merge these keys into the existing
+`tts` section of the private `config/kira.yaml` and restart Core.
+
+```yaml
+tts:
+  voxtral_enabled: true
+  elevenlabs_enabled: false
+  voxtral_timezone: Europe/Zurich
+```
+
+Check that `/health` reports `model_tts` as `voxtral` and submit a short authenticated
+`POST /tts` request to load the model and verify mono PCM16 WAV at 24000 Hz.
+The child starts on the first cache miss. There is no cloud fallback.
+The voice keeps a tempo of 0.95. Local time selects brighter equalization
+from 06:00, neutral from 11:00, warmer from 18:00 and softer from 22:00.
+The cache distinguishes each period. To revert, restore the previous provider
+settings and restart Core. The previous cache remains available.
+
+### Piper
 
 Piper models are compact neural voices (~60 MB each) that run in under 1 second on Apple Silicon or a Raspberry Pi 5. Download the model for your language and place both the `.onnx` and its companion `.onnx.json` config file in `models/piper/`.
 

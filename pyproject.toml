@@ -49,6 +49,13 @@ required-version = "==0.17.3"
 target-version = "py314"
 
 [dependency-groups]
+voxtral = [
+  "mlx==0.33.0",
+  "mlx-audio==0.6.12",
+  "mistral-common[audio]==1.13.1",
+  "numpy==2.5.5",
+  "transformers==5.27.1",
+]
 quality = [
   "coverage==7.13.0",
   "mypy==2.4.1",
@@ -72,6 +79,10 @@ check_untyped_defs = true
 warn_unused_ignores = true
 warn_redundant_casts = true
 show_error_codes = true
+
+[[tool.mypy.overrides]]
+module = ["mlx", "mlx.core", "mlx_audio.tts.utils"]
+ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = ["librosa", "librosa.*", "mlx_whisper", "mlx_whisper.*", "faster_whisper", "faster_whisper.*", "pywhispercpp", "pywhispercpp.*", "pyannote", "pyannote.*", "torchaudio", "torchaudio.*", "TTS", "TTS.*", "piper", "piper.*", "huggingface_hub", "huggingface_hub.*", "llama_cpp", "llama_cpp.*", "openai", "openai.*"]

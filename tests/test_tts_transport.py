@@ -17,7 +17,7 @@ from unittest.mock import Mock, mock_open, patch
 _UNSET = object()
 
 
-def load_tts(output_format: str = "pcm_16000", *, speed: object = _UNSET, lead_in: object = _UNSET) -> types.ModuleType:
+def load_tts(output_format: str = "pcm_16000", *, speed: object = _UNSET, lead_in: object = _UNSET, overrides: dict | None = None) -> types.ModuleType:
     config = {
         "tts": {
             "piper_model": "synthetic",
@@ -33,6 +33,8 @@ def load_tts(output_format: str = "pcm_16000", *, speed: object = _UNSET, lead_i
             "elevenlabs_output_format": output_format,
         }
     }
+    if overrides:
+        config["tts"].update(overrides)
     if speed is not _UNSET:
         config["tts"]["elevenlabs_speed"] = speed
     if lead_in is not _UNSET:
@@ -59,6 +61,27 @@ def load_tts(output_format: str = "pcm_16000", *, speed: object = _UNSET, lead_i
 
 
 class TTSTransportTests(unittest.TestCase):
+    def test_voxtral_selection_and_cache_isolation(self):
+        for invalid in [True, "false", 1]:
+            with self.assertRaises((ValueError, TypeError)):
+                load_tts(overrides={"voxtral_enabled": invalid})
+        tts = load_tts(overrides={"voxtral_enabled": True, "elevenlabs_enabled": False})
+        self.assertEqual(tts.backend_name(), "voxtral")
+        cache = Mock()
+        cache.get.return_value = None
+        with (
+            patch.object(tts, "_get_cache", return_value=cache),
+            patch.object(tts.voxtral, "tone_at", side_effect=["morning", "night"]),
+            patch.object(tts.voxtral, "VoxtralBackend") as voice,
+        ):
+            voice.return_value.synthesize.return_value = b"x" * 80
+            tts.synthesize("**Synthetic**")
+            tts.synthesize("Synthetic")
+            voice.assert_called_once_with()
+            voice.return_value.synthesize.assert_called_with("Synthetic", "night")
+            keys = [item.args[1] for item in cache.set.call_args_list]
+            self.assertEqual(keys, [tts.voxtral.PROFILE + ":" + tone for tone in ("morning", "night")])
+
     def test_playback_lead_in_preserves_speech_samples_at_supported_rates(self):
         for rate in (16000, 48000):
             tts = load_tts(lead_in=150)

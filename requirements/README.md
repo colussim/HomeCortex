@@ -1,5 +1,9 @@
 # Platform dependency locks
 
+- `voxtral-macos-arm64-py314.lock` records the separate Apple Silicon voice
+  worker environment. Its direct dependencies are in the `voxtral` dependency
+  group. It is installed independently of the Core and verification environments.
+
 - `macos-arm64-py314.lock` is generated from the real HomeCortex Python 3.14
   environment supplied for Apple Silicon.
 - `ventuno-arm64-py314.lock` will be generated only after the production

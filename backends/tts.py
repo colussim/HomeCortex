@@ -2,8 +2,9 @@
 backends/tts.py — Text-To-Speech abstraction layer
 
 Backend selection:
-  kira.yaml → tts.elevenlabs_enabled: true  → ElevenLabs (requires Internet)
-  kira.yaml → tts.elevenlabs_enabled: false → Piper local (default)
+  Set voxtral_enabled for local French synthesis on Apple Silicon.
+  Otherwise elevenlabs_enabled selects ElevenLabs when credentials are available.
+  Piper is the default.
 
 Available backends:
   piper        : Local neural TTS, natural French
@@ -36,9 +37,11 @@ import sqlite3
 import subprocess
 import threading
 import wave
+from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 
+from backends import voxtral
 from services.stage_timing import record, span, timed
 
 load_dotenv()
@@ -90,8 +93,13 @@ EL_SPEED = float(EL_SPEED)
 XTTS_SPEAKER_WAV = _cfg["xtts_speaker_wav"]
 XTTS_LANGUAGE    = _cfg["xtts_language"]
 
-# Backend actif : ElevenLabs if activated AND key present, otherwise Piper
-TTS_BACKEND = "elevenlabs" if (_el_enabled and EL_API_KEY) else "piper"
+_voxtral_enabled = _cfg.get("voxtral_enabled", False)
+if not isinstance(_voxtral_enabled, bool) or not isinstance(_el_enabled, bool):
+    raise TypeError("Voice provider flags must be boolean")
+if _voxtral_enabled and _el_enabled:
+    raise ValueError("Select only one speech provider")
+_zone = ZoneInfo(_cfg.get("voxtral_timezone", "Europe/Zurich")) if _voxtral_enabled else None
+TTS_BACKEND = "voxtral" if _voxtral_enabled else "elevenlabs" if _el_enabled and EL_API_KEY else "piper"
 
 # Cache TTS
 TTS_CACHE_ENABLED = _cfg["cache_enabled"]
@@ -184,13 +192,15 @@ def _get_cache() -> TTSCache | None:
 
 # ── Backend loader ─────────────────────────────────────────────────────────────
 
-_backend_instance: _ElevenLabsBackend | _XTTSBackend | _PiperBackend | _ESpeakBackend | _NoneBackend | None = None
+_backend_instance: voxtral.VoxtralBackend | _ElevenLabsBackend | _XTTSBackend | _PiperBackend | _ESpeakBackend | _NoneBackend | None = None
 
 def _load_backend_unlocked():
     global _backend_instance
     if _backend_instance is not None:
         return _backend_instance
-    if TTS_BACKEND == "elevenlabs":
+    if TTS_BACKEND == "voxtral":
+        _backend_instance = voxtral.VoxtralBackend()
+    elif TTS_BACKEND == "elevenlabs":
         _backend_instance = _ElevenLabsBackend()
     elif TTS_BACKEND == "xtts":
         _backend_instance = _XTTSBackend()
@@ -218,8 +228,10 @@ def _load_backend():
 
 # ── Interface publique ─────────────────────────────────────────────────────────
 
-def _cache_backend_key() -> str:
+def _cache_backend_key(tone: str = "") -> str:
     """Pace changes must never reuse audio generated for another voice profile."""
+    if TTS_BACKEND == "voxtral":
+        return f"{voxtral.PROFILE}:{tone}"
     if TTS_BACKEND == "elevenlabs":
         return f"elevenlabs:{EL_MODEL_ID}:{EL_VOICE_ID}:{EL_OUTPUT_FORMAT}:{EL_SPEED!r}"
     return TTS_BACKEND
@@ -237,7 +249,8 @@ def synthesize(text: str) -> bytes | None:
 
     clean = _clean_for_voice(text)
     cache = _get_cache()
-    profile = _cache_backend_key()
+    tone = voxtral.tone_at(_zone) if _zone is not None else ""
+    profile = _cache_backend_key(tone)
 
     # Cache hit — 0ms instead of ~400ms ElevenLabs
     if cache:
@@ -250,7 +263,8 @@ def synthesize(text: str) -> bytes | None:
 
     # Cache miss — generate via the backend
     record("cache_miss", 0)
-    wav = _load_backend().synthesize(clean)
+    backend = _load_backend()
+    wav = backend.synthesize(clean, tone) if tone else backend.synthesize(clean)
 
     # Save to cache if successful
     if cache and wav and len(wav) > 44:
