@@ -121,12 +121,14 @@ def _render(pcm: bytes, tone: str) -> bytes:
 
 class VoxtralBackend:
     def __init__(self) -> None:
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._child: subprocess.Popen[bytes] | None = None
         self._channel: socket.socket | None = None
         atexit.register(self.close)
 
     def _connect(self) -> socket.socket:
+        if self._child is not None and self._child.poll() is not None:
+            self._stop()
         if self._channel is not None:
             return self._channel
         parent, child = socket.socketpair()
@@ -173,6 +175,14 @@ class VoxtralBackend:
     def close(self) -> None:
         with self._lock:
             self._stop()
+
+    def ensure_ready(self) -> bool:
+        with self._lock:
+            if self._child is not None and self._child.poll() is None:
+                return False
+            # Exercise lazy MLX kernels and the audio filter without caching or playback.
+            self.stream("Kira.", "day", lambda _: None)
+            return True
 
     def synthesize(self, text: str, tone: str) -> bytes:
         if not text.strip() or len(text) > 8000 or tone not in TONES:

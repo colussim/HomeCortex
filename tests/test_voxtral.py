@@ -80,6 +80,7 @@ class VoxtralTests(unittest.TestCase):
             patch.object(v, "_send"),
             patch.object(v, "_receive", side_effect=[b"pcm", b"pcm", EOFError()]),
         ):
+            start.return_value.poll.return_value = None
             for text in ["one", "two"]:
                 self.assertEqual(backend.synthesize(text, "day"), b"wav")
             start.assert_called_once()

@@ -327,10 +327,18 @@ def _prepare_playback(wav_bytes: bytes) -> bytes:
     return output.getvalue()
 
 
-def warmup() -> None:
-    """Instantiate the TTS backend (loads the Piper model) without synthesising."""
-    if TTS_BACKEND != "none":
-        _load_backend()
+def warmup() -> bool:
+    if TTS_BACKEND == "none":
+        return False
+    backend = _load_backend()
+    if TTS_BACKEND == "voxtral":
+        return backend.ensure_ready()
+    return True
+
+
+def close_voice() -> None:
+    if isinstance(_backend_instance, voxtral.VoxtralBackend):
+        _backend_instance.close()
 
 
 def cache_stats() -> dict:

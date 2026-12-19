@@ -3,6 +3,7 @@ Kira Voice Assistant — Main FastAPI server.
 Handles audio transcription, LLM routing, Home Assistant control and TTS synthesis.
 """
 
+import asyncio
 import atexit
 import importlib
 import json
@@ -13,7 +14,7 @@ import secrets
 import sqlite3
 import subprocess
 from collections import deque
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
 from types import ModuleType
@@ -410,13 +411,48 @@ async def _dispatch(identity, operation, *args, **kwargs):
         raise HTTPException(status_code=503, detail="Service temporarily busy", headers={"Retry-After": "1"}) from error
 
 
-@asynccontextmanager
-async def _lifespan(_app):
+async def _prepare_voice(delay: int) -> int:
+    logger = logging.getLogger("uvicorn.error")
+    started = asyncio.get_running_loop().time()
     try:
-        yield
+        loaded = await asyncio.to_thread(TTS_WORKER.call, tts_backend.warmup)
+    except (OSError, EOFError, RuntimeError, ValueError) as error:
+        retry = min(delay * 2, 300)
+        logger.warning(
+            "Voxtral warmup failed. Retrying in %d seconds", retry,
+            extra={"event": "voice_warmup", "error_type": type(error).__name__},
+        )
+        return retry
+    if loaded:
+        elapsed = asyncio.get_running_loop().time() - started
+        logger.info("Voxtral worker ready in %.1f ms", elapsed * 1000)
+    return 10
+
+
+async def _monitor_voice(delay: int) -> None:
+    while True:
+        await asyncio.sleep(delay)
+        delay = await _prepare_voice(delay)
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    monitor = None
+    try:
+        async with asyncio.TaskGroup() as tasks:
+            if tts_backend.backend_name() == "voxtral":
+                delay = await _prepare_voice(10)
+                monitor = tasks.create_task(_monitor_voice(delay))
+            try:
+                yield
+            finally:
+                if monitor is not None:
+                    monitor.cancel()
     finally:
         await REQUEST_SCHEDULER.aclose()
         LOCAL_LLM_WORKER.close()
+        if monitor is not None:
+            await asyncio.to_thread(TTS_WORKER.call, tts_backend.close_voice)
         TTS_WORKER.close()
         SPEECH_WORKER.close()
         memory.close()

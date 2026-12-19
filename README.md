@@ -959,9 +959,17 @@ tts:
   voxtral_timezone: Europe/Zurich
 ```
 
-Check that `/health` reports `model_tts` as `voxtral` and submit a short authenticated
-`POST /tts` request to load the model and verify mono PCM16 WAV at 24000 Hz.
-The child starts on the first cache miss. There is no cloud fallback.
+With Voxtral enabled, Core starts one voice process per server process and
+runs a short silent streaming probe before accepting traffic. Use a single
+Core process to avoid duplicate model allocations. The serial speech worker
+discards the samples without touching the speech cache. A check every ten
+seconds restarts a lost voice process. A healthy process remains loaded
+without periodic synthesis. Failed probes allow startup to proceed and retry
+with increasing delays up to five minutes. There is no cloud fallback.
+
+Check for `Voxtral worker ready` in the startup logs. The `model_tts` field
+in `/health` identifies the selected provider. Verify playback with a fresh
+authenticated `POST /tts` request and confirm mono PCM16 at 24000 Hz.
 The voice keeps a tempo of 0.95. Local time selects brighter equalization
 from 06:00, neutral from 11:00, warmer from 18:00 and softer from 22:00.
 The cache distinguishes each period and synthesis mode. Kira Chat can request
