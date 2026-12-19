@@ -869,6 +869,37 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.server.llm.chat_stream.assert_not_called()
         self.server.ask_home_assistant.assert_not_called()
 
+    async def test_light_overview_in_chat_and_voice_reads_fresh_states_without_action(self):
+        import base64
+
+        s = self.server
+        s.SATELLITES_TABLE["synthetic_one"]["is_chat"] = True
+        question = "Quelles lumières sont allumées ?"
+        s.stt.transcribe.return_value = question
+        light = {"entity_id": "light.test", "attributes": {"friendly_name": "Bureau"}}
+        read = Mock(side_effect=[[light | {"state": "on"}], [light | {"state": "off"}], None])
+        loader = types.SimpleNamespace(read_inventory=read, EXCLUDED_PREFIXES=[])
+        payload = {"conversation": "legacy", "history": []}
+        headers = {"X-Token": "synthetic_one"}
+        with patch.dict(sys.modules, {"services.ha_entities_loader": loader}):
+            stream = await self.client.post("/chat/thread/stream", headers=headers, json=payload | {"text": question})
+            events = [json.loads(line) for line in stream.text.splitlines()]
+            self.assertIn({"type": "status", "phase": "tool"}, events)
+            result = events[-1]["result"]
+            self.assertEqual(result["reply"], "Une lumière est allumée : Bureau.")
+            self.assertFalse(result["expect_reply"])
+            self.assertEqual(result["ha_ack"], "no_action")
+            audio = base64.b64encode(b"RIFF0000WAVE" + bytes(6500)).decode()
+            voice = await self.client.post("/chat/thread/voice", headers=headers, json=payload | {"audio": audio})
+            self.assertIn("Aucune lumière n’est allumée.", voice.text)
+            failed = await self.post_turn("/chat", question)
+            self.assertEqual(failed.json()["reply"], s.LANG._d["lights_on_overview"]["unavailable"])
+        self.assertEqual(read.call_count, 3)
+        s.requests.post.assert_not_called()
+        s.ask_home_assistant.assert_not_called()
+        s.llm.chat.assert_not_called()
+        s.llm.chat_stream.assert_not_called()
+
     async def test_group_state_preserves_distinct_answers(self):
         self.server.ROOM_LIGHT_GROUPS = {"lampes salon": ["switch.main", "light.tree"]}
         reader = Mock(side_effect=["Main is on.", "Tree is off."])

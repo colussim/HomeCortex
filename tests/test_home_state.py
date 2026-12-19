@@ -12,7 +12,8 @@ import yaml
 from services import get_ha_state as reader
 from services.config_loader import LangConfig
 from services.home_command_routing import HomeCommandRouting
-from services.home_state_routing import state_targets
+from services.home_state_routing import StateOverview, state_targets
+from services.light_overview import lights_on_reply
 
 
 def language(code):
@@ -37,6 +38,26 @@ class StateTargetsTests(unittest.TestCase):
             self.aliases,
             self.groups,
         )
+
+    def test_light_overview_requires_a_complete_question(self):
+        for question in (
+            "Quelles lumières sont allumées ?",
+            "Kira, peux-tu me dire quelles lampes sont encore allumees dans la maison",
+            "Quelles sont les lumières allumées en ce moment ?",
+        ):
+            self.assertIs(self.targets(question), StateOverview.LIGHTS_ON)
+        self.groups["lampes salon"] = ["light.room"]
+        self.assertEqual(self.targets("Quelles lampes du salon sont allumées ?"), ("light.room",))
+        for question in (
+            "Éteins les lumières",
+            "Quelles lumières ne sont pas allumées ?",
+            "Quelles lumières sont allumées à l’étage ?",
+            "Pourquoi ces lampes sont allumées ?",
+        ):
+            self.assertIsNot(self.targets(question), StateOverview.LIGHTS_ON)
+        self.resources = language("en")
+        self.assertIs(self.targets("Which lights are on?"), StateOverview.LIGHTS_ON)
+        self.assertIs(self.targets("Kira, what lamps are still on?"), StateOverview.LIGHTS_ON)
 
     def test_accents_articles_and_devices(self):
         self.aliases.update(
@@ -98,6 +119,51 @@ class StateTargetsTests(unittest.TestCase):
             "Is it hot?",
         ):
             self.assertIsNone(self.targets(text))
+
+
+class LightOverviewTests(unittest.TestCase):
+    def setUp(self):
+        self.resources = language("en")
+
+    def reply(self, items, *members):
+        return lights_on_reply(items, self.resources, {"room": list(members)}, ["light.hidden"])
+
+    def test_light_members_and_switches_are_counted_once(self):
+        items = [
+            {"entity_id": "light.main", "state": "on", "attributes": {"friendly_name": "  Area\nOne "}},
+            {"entity_id": "light.main", "state": "on", "attributes": {"friendly_name": "Area  One"}},
+            {"entity_id": "light.second", "state": "off"},
+            {"entity_id": "light.both", "state": "on", "attributes": {"entity_id": ["light.main", "light.second"]}},
+            {"entity_id": "light.all", "state": "on", "attributes": {"entity_id": ["light.both"]}},
+            {"entity_id": "switch.desk", "state": "on"},
+            {"entity_id": "switch.socket", "state": "on", "attributes": {"friendly_name": "Reading lamp"}},
+            {"entity_id": "switch.flight", "state": "on"},
+            {"entity_id": "sensor.light", "state": "on"},
+            {"entity_id": "light.hidden", "state": "on"},
+            {"entity_id": "light.invalid/path", "state": "on"},
+            None, {},
+        ]
+        for order in (items, items[::-1]):
+            self.assertEqual(self.reply(order, "switch.desk", "light.hidden"),
+                             "3 lights are on: Area One, desk, Reading lamp.")
+
+    def test_light_overview_distinguishes_unknown_from_off(self):
+        off = {"entity_id": "light.desk", "state": "off"}
+        unknown = {"entity_id": "light.hall", "state": "unavailable"}
+        for items in (None, [], [unknown], [off | {"state": "unknown"}], [off | {"state": []}]):
+            self.assertEqual(self.reply(items), "I could not check the lights in Home Assistant.")
+        self.assertEqual(self.reply([off]), "No lights are on.")
+        self.assertEqual(self.reply([off, unknown]),
+                         "None of the lights I could check are on. Some lights could not be checked.")
+        self.assertEqual(self.reply([off | {"state": "on"}], "switch.missing"),
+                         "One light is on: desk. Some lights could not be checked.")
+
+    def test_light_overview_bounds_spoken_list(self):
+        items = [{"entity_id": f"light.lamp_{n}", "state": "on"} for n in range(40)]
+        reply = self.reply(items)
+        self.assertEqual(reply.count("lamp "), 30)
+        self.assertTrue(reply.startswith("40 lights are on"))
+        self.assertTrue(reply.endswith("and 10 more."))
 
 
 class StateReaderTests(unittest.TestCase):

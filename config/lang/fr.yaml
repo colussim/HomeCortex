@@ -848,6 +848,17 @@ voice_input_filter:
 chat_conversation_instruction: >-
   Utilise la conversation récente pour comprendre les relances courtes et les comparaisons. Accepte les corrections explicites et reprends le sujet corrigé dans les réponses suivantes. Si une action demandée ou sa cible est ambiguë, pose une question précise sans deviner ni exécuter cette action. Donne une réponse directe et concise puis développe si on te le demande. Distingue les hypothèses discutées des faits fournis par la personne. N’annonce aucun changement de mémoire ni aucune action accomplie sans le résultat du système responsable.
 
+lights_on_overview:
+  questions: ["quelles {lights} sont allumées", "quelles sont les {lights} allumées", "quelles {lights} restent allumées", "liste les {lights} allumées"]
+  nouns: [lumières, lampes, ampoules]
+  modifiers: ["dis moi", "me dire", "dans la maison", "en ce moment", actuellement, maintenant, encore, toujours]
+  single: "Une lumière est allumée : {names}."
+  multiple: "{count} lumières sont allumées : {names}."
+  none: "Aucune lumière n’est allumée."
+  none_verified: "Aucune des lumières vérifiées n’est allumée."
+  partial: "Je n’ai pas pu vérifier toutes les lumières."
+  unavailable: "Je n’ai pas pu vérifier les lumières dans Home Assistant."
+  more: "et {count} de plus"
 device_state:
   advice: ["à ton avis", "faut il", "devrait on", "est il préférable", "conseille", "explique"]
   requests: ["état", "statut", "vérifie si", "vérifier si", "contrôle si"]

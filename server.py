@@ -42,7 +42,7 @@ from services.ha_confirmation import (
 )
 from services.home_assistant_tls import request_options as ha_request_options
 from services.home_command_routing import HomeCommandRouting
-from services.home_state_routing import state_targets
+from services.home_state_routing import StateOverview, state_targets
 from services.inference_profile import is_text_chat, spoken_summary, text_chat
 from services.inference_progress import notify_inference_started
 from services.information_routing import requires_search
@@ -1110,11 +1110,20 @@ def _device_state_response(text: str, satellite: dict) -> dict | None:
     policy = LANG._d["device_state"]
     reply = policy["clarify"]
     if targets:
-        from services.get_ha_state import run
-
         chat_phase("tool")
         try:
-            reply = " ".join(run(entity_id) for entity_id in targets)
+            if targets is StateOverview.LIGHTS_ON:
+                from services.ha_entities_loader import (
+                    EXCLUDED_PREFIXES,
+                    read_inventory,
+                )
+                from services.light_overview import lights_on_reply
+
+                reply = lights_on_reply(read_inventory(), LANG._d, ROOM_LIGHT_GROUPS, EXCLUDED_PREFIXES)
+            else:
+                from services.get_ha_state import run
+
+                reply = " ".join(run(entity_id) for entity_id in targets)
         except (OSError, ValueError, TypeError, KeyError, requests.RequestException) as error:
             report_failure("Device state verification failed", error)
             reply = LANG._d["ha_state_unverified"]

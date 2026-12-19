@@ -293,10 +293,9 @@ def _save_cache(entities: list[str], file_path: str):
         print(f"   Cache save error: {e}")
 
 
-def get_entity_id_map() -> dict[str, set[str]]:
-    """Retain duplicate display names so a state request cannot select by registry order."""
+def read_inventory() -> list[dict] | None:
     if not HA_TOKEN or not HA_URL:
-        return {}
+        return None
 
     try:
         headers = {
@@ -309,7 +308,7 @@ def get_entity_id_map() -> dict[str, set[str]]:
             **request_options(url, _KIRA.ha_ca_bundle if _KIRA else ""),
         ) as response:
             if response.status_code != 200:
-                return {}
+                return None
             limit = 16 << 20
             body = response.raw.read(limit + 1, decode_content=True)
             if len(body) > limit:
@@ -317,21 +316,25 @@ def get_entity_id_map() -> dict[str, set[str]]:
             all_states = json.loads(body)
         if not isinstance(all_states, list):
             raise TypeError("Invalid Home Assistant inventory")
-        mapping: dict[str, set[str]] = {}
-        for state in all_states:
-            if not isinstance(state, dict) or not isinstance(state.get("attributes", {}), dict):
-                continue
-            entity_id = state.get("entity_id")
-            if not isinstance(entity_id, str) or entity_id.partition(".")[0] not in DOMAINS:
-                continue
-            friendly = state.get("attributes", {}).get("friendly_name")
-            if isinstance(friendly, str) and friendly.strip():
-                mapping.setdefault(friendly.strip().lower(), set()).add(entity_id)
-        return mapping
-
+        return all_states
     except (requests.RequestException, OSError, ValueError, TypeError, RecursionError) as error:
         report_failure("Home Assistant inventory read failed", error)
-        return {}
+        return None
+
+
+def get_entity_id_map() -> dict[str, set[str]]:
+    """Retain duplicate display names so a state request cannot select by registry order."""
+    mapping: dict[str, set[str]] = {}
+    for state in read_inventory() or []:
+        if not isinstance(state, dict) or not isinstance(state.get("attributes", {}), dict):
+            continue
+        entity_id = state.get("entity_id")
+        if not isinstance(entity_id, str) or entity_id.partition(".")[0] not in DOMAINS:
+            continue
+        friendly = state.get("attributes", {}).get("friendly_name")
+        if isinstance(friendly, str) and friendly.strip():
+            mapping.setdefault(friendly.strip().lower(), set()).add(entity_id)
+    return mapping
 
 
 def get_room_entity_map() -> dict[str, list[dict]]:

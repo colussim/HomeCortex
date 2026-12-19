@@ -706,6 +706,17 @@ voice_input_filter:
 chat_conversation_instruction: >-
   Use the recent conversation to resolve short followup questions and comparisons. Accept explicit corrections and use the corrected subject in later answers. If a requested action or its target is ambiguous, ask one focused clarification and do not guess or execute it. Give a direct concise answer first and expand when asked. Keep hypothetical discussion separate from user facts. Never claim a memory change or completed action without the responsible system result.
 
+lights_on_overview:
+  questions: ["which {lights} are on", "what {lights} are on", "which {lights} are turned on", "list the {lights} that are on"]
+  nouns: [lights, lamps]
+  modifiers: ["tell me", "in the house", "right now", currently, now, still]
+  single: "One light is on: {names}."
+  multiple: "{count} lights are on: {names}."
+  none: "No lights are on."
+  none_verified: "None of the lights I could check are on."
+  partial: "Some lights could not be checked."
+  unavailable: "I could not check the lights in Home Assistant."
+  more: "and {count} more"
 device_state:
   advice: ["in your opinion", "should i", "should we", "what if", "is it better", "explain"]
   requests: ["state of", "status of", "current state", "current status", "check if", "check whether"]

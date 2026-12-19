@@ -161,8 +161,14 @@ Recognized status questions bypass model answers and answer reuse. Ambiguous
 targets prompt for clarification. Failed or unavailable readings never imply
 that a device is off. Restart the core after renaming devices or changing aliases.
 
+Ask “Which lights are on?” in chat or by voice to check the whole home.
+Each request uses one fresh Home Assistant inventory. Kira lists lights that
+are on, skips groups already represented by their members and flags incomplete
+readings. The count includes room lighting switches and switches identified by
+a configured lighting keyword. Long answers name up to 30 lights.
+
 Upgrade the Python core together with both language resources, tool descriptions
-and prompt suffixes. Merge the new `device_state` and `ha_state_unverified`
+and prompt suffixes. Merge the `lights_on_overview`, `device_state` and `ha_state_unverified`
 keys into private language files and retain household overrides. Remove obsolete
 example entity IDs from private tool descriptions and prompt suffixes. The
 state reader requires an exact Home Assistant identifier.

@@ -4,10 +4,15 @@
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from enum import Enum
 from typing import Any
 
 from services.home_command_routing import HomeCommandRouting
 from services.quick_replies import normalize
+
+
+class StateOverview(Enum):
+    LIGHTS_ON = "lights_on"
 
 
 def _contains(plain: str, phrases: Iterable[str]) -> bool:
@@ -30,12 +35,23 @@ def state_targets(
     names: Mapping[str, set[str]],
     aliases: Mapping[str, str],
     groups: Mapping[str, list[str]],
-) -> tuple[str, ...] | None:
+) -> tuple[str, ...] | StateOverview | None:
     """Return None for other intents and an empty tuple for an unresolved state request."""
     if commands.is_command(text):
         return None
     policy = resources["device_state"]
     plain = f" {normalize(text)} "
+    overview = resources.get("lights_on_overview")
+    if overview:
+        question_text = _target(
+            plain, [*commands.wake_phrases, *commands.prefixes, *overview["modifiers"]]
+        )
+        if any(
+            question_text == normalize(template.format(lights=noun))
+            for template in overview["questions"]
+            for noun in overview["nouns"]
+        ):
+            return StateOverview.LIGHTS_ON
     explicit = _contains(
         plain, resources["state_question_keywords"] + policy["requests"]
     )
