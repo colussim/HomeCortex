@@ -275,8 +275,11 @@ silence.
 
 Identity, clock, standalone thanks and familiar compliments have complete phrase shortcuts in
 the English and French resources. They bypass the language model and speaker
-inference. Clock replies use the current server time on every request. Compound
-requests retain their normal routing. Thanks replies explicitly close the voice
+inference. Clock replies use the current server time on every request and
+display a precise 24 hour reading. For speech the server spells out the time
+in the selected language, including the original minute on replay. Deploy
+the `clock` section with both locale files and merge the French transcription
+variants under `quick_replies.time.phrases`. Compound requests retain their normal routing. Thanks replies explicitly close the voice
 session. The existing speech cache can reuse fixed replies in the selected voice.
 The configured beauty compliments use a short familiar reply without model
 progress, including repeated requests. Repetition alone does not create a new

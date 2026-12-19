@@ -251,6 +251,20 @@ tool_reformulation: "You are Kira. Respond ONLY in {language_name}. Reformulate 
 # ── Room group bypass ─────────────────────────────────────────────────────────
 group_lights_on:  "The lights in {room} are on."
 group_lights_off: "The lights in {room} are off."
+clock:
+  display: "It is {h:02d}:{m:02d}."
+  exact: "It is {hour} {period}."
+  one: "It is {hour} oh one {period}."
+  past: "It is {hour} {minute} {period}."
+  special: {0: "It is midnight.", 12: "It is noon."}
+  periods: ["AM", "PM"]
+  hours: [twelve, one, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve, one, two, three, four, five, six, seven, eight, nine, ten, eleven]
+  small: [zero, one, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve, thirteen, fourteen, fifteen, sixteen, seventeen, eighteen, nineteen]
+  single_digit: "oh {minute}"
+  tens: [twenty, thirty, forty, fifty]
+  join: "-"
+  join_one: "-"
+
 time_hour_singular: "o'clock"
 time_hour_plural:   ""
 time_quarter_past:  "quarter past {h}."

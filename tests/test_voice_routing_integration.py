@@ -476,6 +476,27 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(first.json()["reply"], second.json()["reply"])
         self.server.memory.save_exchange.assert_called()
 
+    async def test_clock_transcription_variants_produce_clear_speech_without_inference(self):
+        s = self.server
+        s.tts_backend.synthesize.return_value = b"synthetic audio"
+        with patch.object(s, "datetime") as clock:
+            clock.now.return_value = types.SimpleNamespace(hour=8, minute=45)
+            for text in ("Il est qu’elle heure ?", "Il est quel heure", "Kira, il est quelle heure ?"):
+                response = (await self.post_turn("/transcribe", text)).json()
+                self.assertEqual(response["heard"], text)
+                self.assertEqual(response["reply"], "Il est 08 h 45.")
+                self.assertEqual(response["ha_ack"], "no_action")
+            clock.now.return_value = types.SimpleNamespace(hour=8, minute=46)
+            chat = await self.post_turn("/chat", "Il est qu'elle heure ?")
+            self.assertEqual(chat.json()["reply"], "Il est 08 h 46.")
+            audio = await self.client.post(
+                "/tts", content=response["reply"].encode(), headers={"X-Token": "synthetic_one"},
+            )
+            self.assertEqual(audio.status_code, 200)
+            s.tts_backend.synthesize.assert_called_once_with("Il est huit heures et quarante-cinq minutes.")
+        s.llm.chat.assert_not_called()
+        s.ask_home_assistant.assert_not_called()
+
     async def test_voice_continuation_requires_explicit_enablement(self):
         from services.config_loader import KiraConfig
 

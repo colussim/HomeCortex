@@ -379,7 +379,13 @@ class LangConfig:
     # ── Heure formatée ────────────────────────────────────────────────────────
 
     def time_reply(self, h: int, m: int) -> str:
-        """Génère la réponse heure naturelle selon la langue."""
+        if not 0 <= h < 24 or not 0 <= m < 60:
+            raise ValueError("Invalid clock reading")
+        clock = self._d.get("clock")
+        if clock:
+            return clock["display"].format(h=h, m=m)
+        if m == 45:
+            h = (h + 1) % 24
         singular = self._d.get("time_hour_singular", "heure")
         plural   = self._d.get("time_hour_plural",   "heures")
         hu = singular if h == 1 else plural

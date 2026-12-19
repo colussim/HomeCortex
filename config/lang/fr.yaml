@@ -67,7 +67,7 @@ quick_replies:
     phrases: ["qui es-tu", "qui est tu", "qui es tu", "tu es qui", "c'est qui toi", "comment tu t'appelles", "comment t'appelles-tu", "quel est ton nom"]
     reply: "Je suis Kira, ton assistante pour la maison."
   time:
-    phrases: ["quelle heure est-il", "quelle heure il est", "il est quelle heure", "quelle est l'heure", "quelle heure", "l'heure", "donne-moi l'heure", "donne l'heure", "peux-tu me donner l'heure", "peux-tu me dire l'heure", "tu peux me donner l'heure", "tu peux me dire l'heure"]
+    phrases: ["quelle heure est-il", "quelle heure il est", "il est quelle heure", "il est qu’elle heure", "il est quel heure", "il est quelle heure maintenant", "il est quelle heure s’il te plaît", "il est qu’elle heure s’il te plaît", "qu’elle heure est-il", "quel heure est-il", "quelle est l'heure", "quelle heure", "l'heure", "donne-moi l'heure", "donne l'heure", "peux-tu me donner l'heure", "peux-tu me dire l'heure", "tu peux me donner l'heure", "tu peux me dire l'heure"]
   thanks:
     phrases: [merci, "merci beaucoup", "je te remercie", "c'est tout merci", "merci c'est tout"]
     reply: "Avec plaisir."
@@ -351,6 +351,19 @@ tool_reformulation: "Tu es Kira. Réponds UNIQUEMENT en {language_name}, jamais 
 # ── Bypass groupe pièces ─────────────────────────────────────────────────────
 group_lights_on:  "Les lampes de {room} sont allumées."
 group_lights_off: "Les lampes de {room} sont éteintes."
+clock:
+  display: "Il est {h:02d} h {m:02d}."
+  exact: "Il est {hour}."
+  one: "Il est {hour} et une minute."
+  past: "Il est {hour} et {minute} minutes."
+  special: {}
+  periods: ["", ""]
+  hours: [minuit, une heure, deux heures, trois heures, quatre heures, cinq heures, six heures, sept heures, huit heures, neuf heures, dix heures, onze heures, midi, treize heures, quatorze heures, quinze heures, seize heures, dix-sept heures, dix-huit heures, dix-neuf heures, vingt heures, vingt et une heures, vingt-deux heures, vingt-trois heures]
+  small: [zéro, une, deux, trois, quatre, cinq, six, sept, huit, neuf, dix, onze, douze, treize, quatorze, quinze, seize, dix-sept, dix-huit, dix-neuf]
+  tens: [vingt, trente, quarante, cinquante]
+  join: "-"
+  join_one: " et "
+
 time_hour_singular: "heure"
 time_hour_plural:   "heures"
 time_quarter_past:  "{h} {hu} et quart."

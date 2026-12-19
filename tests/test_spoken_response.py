@@ -1,13 +1,14 @@
 # Author: Emmanuel COLUSSI
 # Copyright (c) 2026 Emmanuel COLUSSI
 # SPDX-License-Identifier: MIT
-"""Preserve answer content while removing only the generated reference footer."""
+"""Check localized clock pronunciation and reference footer removal."""
 
 import unittest
 from pathlib import Path
 
 import yaml
 
+from services.config_loader import LangConfig
 from services.spoken_response import spoken_text
 
 
@@ -43,3 +44,60 @@ class SpokenResponseTests(unittest.TestCase):
         for template in ("Sources", "", "{sources}{other}", "{sources}{sources}"):
             with self.subTest(template=template), self.assertRaises(ValueError):
                 spoken_text("Answer", {"search_sources": template})
+
+class ClockSpeechTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        directory = Path(__file__).parents[1] / "config/lang"
+        cls.locales = {
+            code: yaml.safe_load((directory / f"{code}.yaml").read_text())
+            for code in ("fr", "en")
+        }
+
+    def test_clock_speech_preserves_each_minute_without_digits(self):
+        for resources in self.locales.values():
+            clock = LangConfig(resources)
+            answers = set()
+            for h in range(24):
+                for m in range(60):
+                    text = spoken_text(clock.time_reply(h, m), resources)
+                    self.assertNotRegex(text, r"[0-9{}]")
+                    self.assertNotIn(text, answers)
+                    answers.add(text)
+
+    def test_clock_speech_midnight_noon_quarters_and_agreement(self):
+        for h, m, expected in (
+            (0, 0, "Il est minuit."),
+            (1, 1, "Il est une heure et une minute."),
+            (8, 45, "Il est huit heures et quarante-cinq minutes."),
+            (9, 5, "Il est neuf heures et cinq minutes."),
+            (12, 0, "Il est midi."),
+            (12, 15, "Il est midi et quinze minutes."),
+            (14, 30, "Il est quatorze heures et trente minutes."),
+            (21, 21, "Il est vingt et une heures et vingt et une minutes."),
+            (23, 59, "Il est vingt-trois heures et cinquante-neuf minutes."),
+        ):
+            with self.subTest(h=h, m=m):
+                resources = self.locales["fr"]
+                written = LangConfig(resources).time_reply(h, m)
+                self.assertEqual(written, f"Il est {h:02d} h {m:02d}.")
+                self.assertEqual(spoken_text(written, resources), expected)
+        for written, expected in (
+            ("It is 00:00.", "It is midnight."),
+            ("It is 12:00.", "It is noon."),
+            ("It is 09:05.", "It is nine oh five AM."),
+            ("It is 23:45.", "It is eleven forty-five PM."),
+        ):
+            self.assertEqual(spoken_text(written, self.locales["en"]), expected)
+
+    def test_clock_speech_does_not_rewrite_unrelated_or_invalid_times(self):
+        resources = self.locales["fr"]
+        for text in ("Il est 24 h 00.", "Il est 00 h 60.", "Il est 19 h 43. À demain.",
+                     "Rendez-vous à 08 h 45.", "Il est 08 h 45, le 12 mai."):
+            self.assertEqual(spoken_text(text, resources), text)
+        for h, m in ((-1, 0), (24, 0), (0, -1), (0, 60)):
+            with self.assertRaises(ValueError):
+                LangConfig(resources).time_reply(h, m)
+        legacy = dict(resources)
+        del legacy["clock"]
+        self.assertEqual(LangConfig(legacy).time_reply(8, 45), "9 heures moins le quart.")
