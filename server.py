@@ -63,12 +63,13 @@ from services.stage_timing import observation, record_model, timed
 from services.thread_context import current_thread, scope
 from services.voice_context import VoiceFocus
 from services.voice_input_filter import VoiceInputFilter
+from services.voice_preview import VoicePreviews
 from services.voice_sentences import VoiceSentences, direct_answer
 from transport.chat_memory import memory_change
 from transport.chat_response import chat_response
 from transport.inference_response import inference_response
 from transport.speech_response import PCM_TYPE, speech_response
-from transport.thread_request import read_thread
+from transport.thread_request import read_thread, valid_preview
 from transport.voice_response import VOICE_TYPE, voice_response
 
 # ------------------------- Centralized YAML configuration ------------------------- 
@@ -97,6 +98,7 @@ atexit.register(memory.close)
 EXECUTION_SETTINGS = ExecutionSettings.load()
 REQUEST_SCHEDULER = RequestScheduler(EXECUTION_SETTINGS)
 SPEECH_WORKER = SerialWorker("homecortex-speech")
+VOICE_PREVIEWS = VoicePreviews()
 TTS_WORKER = SerialWorker("homecortex-tts")
 LOCAL_LLM_WORKER = SerialWorker("homecortex-local-llm")
 atexit.register(SPEECH_WORKER.close)
@@ -1354,16 +1356,16 @@ def _quick_reply_response(user_text: str, satellite: dict) -> dict | None:
     return response
 
 
-def _process_audio(audio_data: bytes, satellite: dict) -> dict:
+def _process_audio(audio_data: bytes, satellite: dict, transcript: str | None = None) -> dict:
     version = SEMANTIC_MEMORY.version()
-    response = _process_audio_turn(audio_data, satellite)
+    response = _process_audio_turn(audio_data, satellite, transcript)
     _record_learning_turn(satellite, response, version)
     if response.get("status") == "success" and not KIRA.voice_followup_enabled:
         response["end_conversation"] = True
     return response
 
 
-def _process_audio_turn(audio_data: bytes, satellite: dict) -> dict:
+def _process_audio_turn(audio_data: bytes, satellite: dict, transcript: str | None = None) -> dict:
     _src = "💬 Chat" if satellite.get("id") == -1 else "📍 Satellite"
     print(f"\n{_src} from : {satellite['room']} (id={satellite['id']})")
 
@@ -1374,7 +1376,7 @@ def _process_audio_turn(audio_data: bytes, satellite: dict) -> dict:
 
     try:
         _t0       = _time.time()
-        user_text = transcribe_audio(audio_data)
+        user_text = transcript if transcript is not None else transcribe_audio(audio_data)
         print(f"  ⏱ Whisper STT    : {_time.time()-_t0:.2f}s")
 
         if user_text is None:
@@ -1853,17 +1855,31 @@ async def proactive_alert(request: Request):
 
 @app.post("/chat/thread/stream")
 @app.post("/chat/thread/voice")
+@app.post("/chat/thread/voice/preview")
 async def threaded_chat(request: Request) -> Response:
     satellite = authenticate_satellite(request)
     if not satellite or not satellite.get("is_chat") or not satellite["id"]:
         raise HTTPException(status_code=403, detail="Registered chat client required")
     identity = satellite["id"]
-    thread, content = await read_thread(request, request.url.path.endswith("/voice"))
+    preview = request.url.path.endswith("/preview")
+    thread, content = await read_thread(request, preview or request.url.path.endswith("/voice"))
+    if preview:
+        if not isinstance(content, bytes) or thread.history or not valid_preview(content):
+            raise HTTPException(status_code=400, detail="Invalid voice preview")
+        try:
+            await VOICE_PREVIEWS.prepare(
+                VOICE_PREVIEWS.key(identity, thread.name, content),
+                lambda: _dispatch(identity, transcribe_audio, content),
+            )
+        except (ValueError, OSError, RuntimeError, EOFError) as error:
+            raise HTTPException(status_code=503, detail="Preview unavailable") from error
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
     async def process() -> dict:
         with current_thread.set(thread):
             if isinstance(content, bytes):
-                return await _dispatch(identity, _process_audio, content, satellite)
+                transcript = await VOICE_PREVIEWS.take(VOICE_PREVIEWS.key(identity, thread.name, content))
+                return await _dispatch(identity, _process_audio, content, satellite, transcript)
             with text_chat():
                 return await _dispatch(identity, _run_pipeline, content, satellite)
 

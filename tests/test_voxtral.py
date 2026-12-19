@@ -108,6 +108,9 @@ class VoxtralTests(unittest.TestCase):
             np.array([32767, -32767, 0], dtype="<i2").tobytes(),
         )
         self.assertEqual(model.generate.call_args.kwargs["voice"], "fr_female")
+        self.assertEqual(model.generate.call_args.kwargs["streaming_interval"], 0.64)
+        self.assertTrue(list(v._chunks(model, mx, "test", True)))
+        self.assertEqual(model.generate.call_args.kwargs["streaming_interval"], 0.48)
         with patch.object(v, "MAX_PCM", 2), self.assertRaises(ValueError):
             v._generate(model, mx, "long")
         chunk.audio[0] = float("nan")

@@ -6,10 +6,32 @@
 import base64
 import json
 import re
+import struct
 
 from fastapi import HTTPException, Request
 
 from services.thread_context import ThreadContext
+
+
+def valid_preview(audio: bytes) -> bool:
+    size = len(audio)
+    if not 6444 <= size <= 960044 or size % 2:
+        return False
+    return audio[:44] == struct.pack(
+        "<4sI8sIHHIIHH4sI",
+        b"RIFF",
+        size - 8,
+        b"WAVEfmt ",
+        16,
+        1,
+        1,
+        16000,
+        32000,
+        2,
+        16,
+        b"data",
+        size - 44,
+    )
 
 
 def _text(value: object, limit: int) -> str:

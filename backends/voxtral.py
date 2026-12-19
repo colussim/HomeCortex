@@ -252,7 +252,7 @@ def _chunks(model: Any, mx: Any, text: str, stream: bool) -> Iterator[bytes]:
             max_tokens=600,
             verbose=False,
             stream=stream,
-            streaming_interval=0.64,
+            streaming_interval=0.48 if stream else 0.64,
         )
         start = total
         for chunk in output:

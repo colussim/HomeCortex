@@ -279,7 +279,7 @@ def stream_pcm(text: str, emit: Callable[[bytes], None]) -> None:
         raise RuntimeError("Streaming requires Voxtral")
     clean = _clean_for_voice(text)
     tone = voxtral.tone_at(_zone)
-    profile = _cache_backend_key(tone) + ":stream"
+    profile = _cache_backend_key(tone) + ":stream:480ms"
     cache = _get_cache()
     cached = cache.get(clean, profile) if cache else None
     if cached:

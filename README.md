@@ -975,6 +975,11 @@ from 06:00, neutral from 11:00, warmer from 18:00 and softer from 22:00.
 The cache distinguishes each period and synthesis mode. Kira Chat can request
 progressive Voxtral audio via `Accept: application/vnd.kira.pcm16` on the same
 authenticated speech route. The legacy WAV response remains available.
+Registered chat clients may prepare a microphone snapshot through
+`POST /chat/thread/voice/preview` with empty history. This optional step
+transcribes only. A matching final recording can consume the result once
+within five seconds for the same client and thread. A changed waveform
+requires normal recognition. Voxtral uses 480 ms streaming windows.
 Hands free clients may request `application/vnd.kira.voice+ndjson` on
 `POST /chat/thread/voice`. For eligible conversational questions the model
 produces a direct answer without tools. Complete sentences can then reach
