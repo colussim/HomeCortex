@@ -1,9 +1,10 @@
 # Author: Emmanuel COLUSSI
 # Copyright (c) 2026 Emmanuel COLUSSI
 # SPDX-License-Identifier: MIT
-"""Check localized clock pronunciation and reference footer removal."""
+"""Check localized clock and date pronunciation and reference footer removal."""
 
 import unittest
+from datetime import date, timedelta
 from pathlib import Path
 
 import yaml
@@ -45,7 +46,7 @@ class SpokenResponseTests(unittest.TestCase):
             with self.subTest(template=template), self.assertRaises(ValueError):
                 spoken_text("Answer", {"search_sources": template})
 
-class ClockSpeechTests(unittest.TestCase):
+class CalendarSpeechTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         directory = Path(__file__).parents[1] / "config/lang"
@@ -101,3 +102,54 @@ class ClockSpeechTests(unittest.TestCase):
         legacy = dict(resources)
         del legacy["clock"]
         self.assertEqual(LangConfig(legacy).time_reply(8, 45), "9 heures moins le quart.")
+
+    def test_date_speech_preserves_day_month_and_year(self):
+        for written, expected in (
+            ("Nous sommes le samedi 19 décembre 2026.",
+             "Nous sommes le samedi dix-neuf décembre deux mille vingt-six."),
+            ("Nous sommes le mercredi 1 janvier 2025.",
+             "Nous sommes le mercredi premier janvier deux mille vingt-cinq."),
+            ("Nous sommes le jeudi 29 février 2024.",
+             "Nous sommes le jeudi vingt-neuf février deux mille vingt-quatre."),
+            ("Nous sommes le vendredi 21 mars 2031.",
+             "Nous sommes le vendredi vingt et un mars deux mille trente et un."),
+            ("Nous sommes le samedi 1 janvier 2000.",
+             "Nous sommes le samedi premier janvier deux mille."),
+        ):
+            self.assertEqual(spoken_text(written, self.locales["fr"]), expected)
+        self.assertEqual(spoken_text("Today is Saturday, December 19, 2026.", self.locales["en"]),
+                         "Today is Saturday, December nineteenth, two thousand twenty-six.")
+
+    def test_date_speech_on_every_day_of_a_leap_year(self):
+        for resources in self.locales.values():
+            lang = LangConfig(resources)
+            answers = set()
+            for offset in range(366):
+                day = date(2024, 1, 1) + timedelta(days=offset)
+                written = lang.date_format.format(
+                    weekday=lang.weekdays[day.weekday()], day=day.day,
+                    month=lang.months[day.month - 1], year=day.year,
+                )
+                speech = spoken_text(written, resources)
+                self.assertNotRegex(speech, r"[0-9{}]")
+                self.assertNotIn(speech, answers)
+                answers.add(speech)
+
+    def test_date_speech_year_agreement(self):
+        lang = LangConfig(self.locales["fr"])
+        for year, ending in ((1980, "mille neuf cent quatre-vingts."),
+                             (2071, "deux mille soixante et onze."),
+                             (2099, "deux mille quatre-vingt-dix-neuf."),
+                             (2100, "deux mille cent."),
+                             (2200, "deux mille deux cents.")):
+            weekday = lang.weekdays[date(year, 1, 1).weekday()]
+            written = lang.date_format.format(weekday=weekday, day=1, month=lang.months[0], year=year)
+            self.assertTrue(spoken_text(written, self.locales["fr"]).endswith(ending))
+
+    def test_date_speech_leaves_invalid_and_unrelated_text_alone(self):
+        for text in ("Nous sommes le dimanche 19 décembre 2026.",
+                     "Nous sommes le lundi 31 février 2026.",
+                     "Nous sommes le jeudi 29 février 2024. À bientôt.",
+                     "Nous sommes le samedi 19 décembre 26.",
+                     "Rendez-vous le 19 décembre 2026.", "Le 19/12/2026"):
+            self.assertEqual(spoken_text(text, self.locales["fr"]), text)

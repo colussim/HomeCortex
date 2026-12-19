@@ -41,6 +41,8 @@ quick_replies:
   identity:
     phrases: ["who are you", "what is your name", "what's your name", "tell me your name"]
     reply: "I'm Kira, your home assistant."
+  date:
+    phrases: ["what day is it", "what day is it today", "what day is today", "what is the date", "what’s the date", "what is today's date", "what’s today’s date", "what date is it", "today’s date", "tell me the date"]
   time:
     phrases: ["what time is it", "what's the time", "what is the time", "the time", "tell me the time", "give me the time", "can you tell me the time", "could you tell me the time", "what time is it please"]
   thanks:
@@ -251,6 +253,19 @@ tool_reformulation: "You are Kira. Respond ONLY in {language_name}. Reformulate 
 # ── Room group bypass ─────────────────────────────────────────────────────────
 group_lights_on:  "The lights in {room} are on."
 group_lights_off: "The lights in {room} are off."
+date_speech:
+  days: {1: first, 2: second, 3: third, 4: fourth, 5: fifth, 6: sixth, 7: seventh, 8: eighth, 9: ninth, 10: tenth, 11: eleventh, 12: twelfth, 13: thirteenth, 14: fourteenth, 15: fifteenth, 16: sixteenth, 17: seventeenth, 18: eighteenth, 19: nineteenth, 20: twentieth, 21: twenty-first, 22: twenty-second, 23: twenty-third, 24: twenty-fourth, 25: twenty-fifth, 26: twenty-sixth, 27: twenty-seventh, 28: twenty-eighth, 29: twenty-ninth, 30: thirtieth, 31: thirty-first}
+  numbers: [zero, one, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve, thirteen, fourteen, fifteen, sixteen, seventeen, eighteen, nineteen]
+  tens: {20: twenty, 30: thirty, 40: forty, 50: fifty, 60: sixty, 70: seventy, 80: eighty, 90: ninety}
+  exceptions: {}
+  joined: []
+  conjunction: "-"
+  thousand: "one thousand"
+  thousands: "{count} thousand"
+  hundred: "one hundred"
+  hundreds: "{count} hundred"
+  exact_hundreds: "{count} hundred"
+
 clock:
   display: "It is {h:02d}:{m:02d}."
   exact: "It is {hour} {period}."

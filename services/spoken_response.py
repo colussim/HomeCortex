@@ -1,10 +1,11 @@
 # Author: Emmanuel COLUSSI
 # Copyright (c) 2026 Emmanuel COLUSSI
 # SPDX-License-Identifier: MIT
-"""Adapt clock replies and generated reference footers for speech."""
+"""Adapt clock and date replies and generated reference footers for speech."""
 
 import re
 from collections.abc import Mapping
+from datetime import date
 
 _LINK = r"\[[^\[\]\n]+\]\(https://[^\s()]+\)"
 _REFERENCES = re.compile(_LINK + r"(?:\s*,\s*" + _LINK + r")*")
@@ -38,7 +39,68 @@ def _spoken_clock(text: str, clock: Mapping) -> str:
     return template.format(hour=hour, minute=minute, period=period)
 
 
+def _under_hundred(value: int, words: Mapping) -> str:
+    if value in words["exceptions"]:
+        return words["exceptions"][value]
+    if value < 20:
+        return words["numbers"][value]
+    base = max(number for number in words["tens"] if number <= value)
+    prefix = words["tens"][base]
+    if value == base:
+        return prefix
+    join = words["conjunction"] if value in words["joined"] else "-"
+    return prefix + join + words["numbers"][value - base]
+
+
+def _spoken_year(year: int, words: Mapping) -> str:
+    thousands, remainder = divmod(year, 1000)
+    hundreds, units = divmod(remainder, 100)
+    parts = []
+    if thousands:
+        template = words["thousand" if thousands == 1 else "thousands"]
+        parts.append(template.format(count=words["numbers"][thousands]))
+    if hundreds:
+        key = "hundreds" if units else "exact_hundreds"
+        template = words["hundred" if hundreds == 1 else key]
+        parts.append(template.format(count=words["numbers"][hundreds]))
+    if units:
+        parts.append(_under_hundred(units, words))
+    return " ".join(parts)
+
+
+def _spoken_date(text: str, responses: Mapping, words: Mapping) -> str:
+    fields = re.findall(r"[0-9]+", text)
+    if len(fields) != 2 or len(fields[0]) > 2 or len(fields[1]) != 4:
+        return text
+    day, year = map(int, fields)
+    template = responses["date_format"]
+    for index, month in enumerate(responses["months"], start=1):
+        if month not in text:
+            continue
+        try:
+            reading = date(year, index, day)
+        except ValueError:
+            continue
+        weekday = responses["weekdays"][reading.weekday()]
+        if template.format(weekday=weekday, day=day, month=month, year=year) == text:
+            spoken_day = words["days"].get(day) or _under_hundred(day, words)
+            return template.format(
+                weekday=weekday,
+                day=spoken_day,
+                month=month,
+                year=_spoken_year(year, words),
+            )
+    return text
+
+
 def spoken_text(text: str, resources: Mapping[str, object]) -> str:
+    words, responses = resources.get("date_speech"), resources.get("responses")
+    if (
+        len(text) <= 120
+        and isinstance(words, Mapping)
+        and isinstance(responses, Mapping)
+    ):
+        text = _spoken_date(text, responses, words)
     clock = resources.get("clock")
     if isinstance(clock, Mapping) and len(text) <= 80:
         text = _spoken_clock(text, clock)

@@ -26,6 +26,17 @@ class QuickRepliesTests(unittest.TestCase):
         self.assertEqual(normalize("HÉ, l’heure !"), "he l heure")
         self.assertIsNone(quick.match("Tu es belle et allume la lumière"))
 
+    def test_date_requests_require_a_complete_phrase(self):
+        quick = QuickReplies(self.data, ["Kira"])
+        for text in ("On est quel jour ?", "Kira, on est quel jour aujourd'hui ?",
+                     "Quelle est la date ?", "On est le combien ?", "Quel jour sommes-nous ?"):
+            self.assertEqual(quick.match(text), "date")
+        self.assertIsNone(quick.match("On est quel jour demain ?"))
+        self.assertIsNone(quick.match("On est quel jour et quelle heure est-il ?"))
+        path = Path(__file__).parents[1] / "config/lang/en.yaml"
+        english = QuickReplies(yaml.safe_load(path.read_text()), ["Kira"])
+        self.assertEqual(english.match("What day is it today?"), "date")
+
     def test_absent_resources_keep_legacy_routing(self):
         self.assertIsNone(QuickReplies({}, []).match("Merci"))
 

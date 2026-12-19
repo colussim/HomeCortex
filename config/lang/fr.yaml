@@ -66,6 +66,8 @@ quick_replies:
   identity:
     phrases: ["qui es-tu", "qui est tu", "qui es tu", "tu es qui", "c'est qui toi", "comment tu t'appelles", "comment t'appelles-tu", "quel est ton nom"]
     reply: "Je suis Kira, ton assistante pour la maison."
+  date:
+    phrases: ["on est quel jour", "on est quel jour aujourd’hui", "quel jour on est", "quel jour sommes-nous", "quel jour sommes-nous aujourd’hui", "nous sommes quel jour", "quel jour est-on", "quel jour", "on est le combien", "on est le combien aujourd’hui", "quelle est la date", "quelle est la date du jour", "quelle est la date d’aujourd’hui", "quelle date", "donne-moi la date", "c’est quoi la date aujourd’hui", "on est qu’elle jour"]
   time:
     phrases: ["quelle heure est-il", "quelle heure il est", "il est quelle heure", "il est qu’elle heure", "il est quel heure", "il est quelle heure maintenant", "il est quelle heure s’il te plaît", "il est qu’elle heure s’il te plaît", "qu’elle heure est-il", "quel heure est-il", "quelle est l'heure", "quelle heure", "l'heure", "donne-moi l'heure", "donne l'heure", "peux-tu me donner l'heure", "peux-tu me dire l'heure", "tu peux me donner l'heure", "tu peux me dire l'heure"]
   thanks:
@@ -351,6 +353,19 @@ tool_reformulation: "Tu es Kira. Réponds UNIQUEMENT en {language_name}, jamais 
 # ── Bypass groupe pièces ─────────────────────────────────────────────────────
 group_lights_on:  "Les lampes de {room} sont allumées."
 group_lights_off: "Les lampes de {room} sont éteintes."
+date_speech:
+  days: {1: premier}
+  numbers: [zéro, un, deux, trois, quatre, cinq, six, sept, huit, neuf, dix, onze, douze, treize, quatorze, quinze, seize, dix-sept, dix-huit, dix-neuf]
+  tens: {20: vingt, 30: trente, 40: quarante, 50: cinquante, 60: soixante, 80: quatre-vingt}
+  exceptions: {80: quatre-vingts}
+  joined: [21, 31, 41, 51, 61, 71]
+  conjunction: " et "
+  thousand: "mille"
+  thousands: "{count} mille"
+  hundred: "cent"
+  hundreds: "{count} cent"
+  exact_hundreds: "{count} cents"
+
 clock:
   display: "Il est {h:02d} h {m:02d}."
   exact: "Il est {hour}."

@@ -497,6 +497,32 @@ class VoiceRoutingIntegrationTests(unittest.IsolatedAsyncioTestCase):
         s.llm.chat.assert_not_called()
         s.ask_home_assistant.assert_not_called()
 
+    async def test_date_shortcut_and_voice_replay_across_midnight(self):
+        from datetime import datetime
+
+        s = self.server
+        s.tts_backend.synthesize.return_value = b"synthetic audio"
+        with patch.object(s, "datetime") as clock:
+            clock.now.return_value = datetime(2026, 12, 31, 23, 59)
+            voice = (await self.post_turn("/transcribe", "On est quel jour ?")).json()
+            self.assertEqual(voice["reply"], "Nous sommes le jeudi 31 décembre 2026.")
+            self.assertEqual(voice["ha_ack"], "no_action")
+            clock.now.return_value = datetime(2027, 1, 1)
+            chat = await self.post_turn("/chat/stream", "Kira, on est quel jour aujourd’hui ?")
+            result = json.loads(chat.text.splitlines()[-1])["result"]
+            self.assertEqual(result["reply"], "Nous sommes le vendredi 1 janvier 2027.")
+            audio = await self.client.post(
+                "/tts", content=voice["reply"].encode(), headers={"X-Token": "synthetic_one"},
+            )
+            self.assertEqual(audio.status_code, 200)
+            s.tts_backend.synthesize.assert_called_once_with(
+                "Nous sommes le jeudi trente et un décembre deux mille vingt-six."
+            )
+        s.llm.chat.assert_not_called()
+        s.llm.chat_stream.assert_not_called()
+        s.ask_home_assistant.assert_not_called()
+        s.memory.get_reusable_answer.assert_not_called()
+
     async def test_voice_continuation_requires_explicit_enablement(self):
         from services.config_loader import KiraConfig
 

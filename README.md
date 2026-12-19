@@ -273,13 +273,19 @@ silence before generated speech, preserving the original samples and sample
 rate. Its default is zero. Cached provider audio is retained without the added
 silence.
 
-Identity, clock, standalone thanks and familiar compliments have complete phrase shortcuts in
+Identity, clock, date, standalone thanks and familiar compliments have shortcuts in
 the English and French resources. They bypass the language model and speaker
 inference. Clock replies use the current server time on every request and
 display a precise 24 hour reading. For speech the server spells out the time
 in the selected language, including the original minute on replay. Deploy
 the `clock` section with both locale files and merge the French transcription
-variants under `quick_replies.time.phrases`. Compound requests retain their normal routing. Thanks replies explicitly close the voice
+variants under `quick_replies.time.phrases`.
+
+Ask “What day is it?” to get the local weekday and full date. Chat keeps the
+numeric day and year. Speech reads the original date in words, including
+the first day of a month. Deploy `quick_replies.date` and `date_speech`
+in both locales with the updated Core. Compound requests retain their
+normal routing. Thanks replies explicitly close the voice
 session. The existing speech cache can reuse fixed replies in the selected voice.
 The configured beauty compliments use a short familiar reply without model
 progress, including repeated requests. Repetition alone does not create a new

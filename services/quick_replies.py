@@ -22,7 +22,7 @@ class QuickReplies:
             raise TypeError("Quick reply resources must be a mapping")
         self.phrases: dict[str, set[str]] = {}
         self.replies: dict[str, str] = {}
-        for kind in ("identity", "time", "thanks", "compliment", "goodbye"):
+        for kind in ("identity", "time", "date", "thanks", "compliment", "goodbye"):
             section = data.get(kind, {})
             if not isinstance(section, Mapping):
                 raise TypeError("Quick reply sections must be mappings")
@@ -32,7 +32,7 @@ class QuickReplies:
             ):
                 raise ValueError("Quick reply phrases must be nonempty strings")
             self.phrases[kind] = {normalize(phrase) for phrase in phrases}
-            if kind != "time":
+            if kind not in {"time", "date"}:
                 reply = section.get("reply", "")
                 if not isinstance(reply, str) or (phrases and not reply.strip()):
                     raise ValueError("Quick reply text must be nonempty")

@@ -1253,6 +1253,15 @@ def _record_learning_turn(satellite: dict, response: dict, version: int) -> None
         SEMANTIC_MEMORY.record(scope(satellite["id"]), response.get("heard", ""), response.get("reply", ""), version)
 
 
+def _date_reply(now: datetime) -> str:
+    return LANG.date_format.format(
+        weekday=LANG.weekdays[now.weekday()],
+        day=now.day,
+        month=LANG.months[now.month - 1],
+        year=now.year,
+    )
+
+
 def _quick_reply_response(user_text: str, satellite: dict) -> dict | None:
     quick = QuickReplies(LANG._d, PERSONAS.assistant_variants)
     kind = quick.match(user_text)
@@ -1261,6 +1270,8 @@ def _quick_reply_response(user_text: str, satellite: dict) -> dict | None:
     if kind == "time":
         now = datetime.now()
         reply = LANG.time_reply(now.hour, now.minute)
+    elif kind == "date":
+        reply = _date_reply(datetime.now())
     else:
         reply = quick.replies[kind]
     reply = personalize(reply, satellite)
@@ -1359,9 +1370,7 @@ def _process_audio_turn(audio_data: bytes, satellite: dict) -> dict:
             if any(kw in lower_pre for kw in LANG.time_hour_keywords):
                 _result = LANG.time_reply(_h, _m)
             elif any(kw in lower_pre for kw in LANG.time_date_keywords):
-                _result = LANG.date_format.format(
-                    weekday=LANG.weekdays[_now.weekday()],
-                    day=_now.day, month=LANG.months[_now.month-1], year=_now.year)
+                _result = _date_reply(_now)
             else:
                 _result = LANG.datetime_format.format(
                     hour=_h, minute=str(_m).zfill(2),
@@ -1903,9 +1912,7 @@ def _run_pipeline_turn(user_text: str, satellite: dict) -> dict:
         if any(kw in lower for kw in LANG.time_hour_keywords):
             result = LANG.time_reply(_h, _m)
         elif any(kw in lower for kw in LANG.time_date_keywords):
-            result = LANG.date_format.format(
-                weekday=LANG.weekdays[now.weekday()],
-                day=now.day, month=LANG.months[now.month-1], year=now.year)
+            result = _date_reply(now)
         else:
             result = LANG.datetime_format.format(
                 hour=_h, minute=str(_m).zfill(2),
