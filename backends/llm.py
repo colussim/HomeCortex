@@ -180,6 +180,13 @@ def runtime_profile() -> dict[str, str | int]:
     return {"backend": LLM_BACKEND, "model": LLM_MODEL, "context_size": LLM_CTX}
 
 
+def prepare_voice(messages: list[dict[str, str]]) -> None:
+    backend = _load_backend()
+    if not isinstance(backend, _OllamaBackend):
+        raise TypeError("Voice preparation requires Ollama")
+    backend.prepare_voice(messages)
+
+
 def warmup(messages: list[dict] | None = None, tools: list[dict] | None = None) -> bool:
     """Preload Ollama with the same model, context and residency as chat calls."""
     if LLM_BACKEND != "ollama":
@@ -206,6 +213,16 @@ class _OllamaBackend:
         if not is_text_chat() and is_spoken_summary() and SPOKEN_SUMMARY_LLM_THINK is not None:
             return {"think": SPOKEN_SUMMARY_LLM_THINK}
         return self._thinking_options
+
+    def prepare_voice(self, messages: list[dict[str, str]]) -> None:
+        client = self._ollama.Client(timeout=2)
+        try:
+            request = self._chat_options(messages, None)
+            request["options"].pop("stop")
+            request["options"]["num_predict"] = 1
+            client.chat(**request, stream=False)
+        finally:
+            client._client.close()
 
     def warmup(self, messages=None, tools=None) -> None:
         # Bound startup waiting and let SDK errors propagate to the startup handler.

@@ -53,6 +53,26 @@ def load_backend(config=None):
 
 
 class ResidencyTests(unittest.TestCase):
+    def test_prepare_voice_reuses_residency_and_closes_the_client(self):
+        module, sdk = load_backend()
+        messages = [{"role": "user", "content": "."}]
+        module.prepare_voice(messages)
+        sdk.Client.assert_called_once_with(timeout=2)
+        client = sdk.Client.return_value
+        request = client.chat.call_args.kwargs
+        self.assertEqual(request["options"]["num_ctx"], 4096)
+        self.assertEqual(request["options"]["num_predict"], 1)
+        self.assertEqual(request["keep_alive"], -1)
+        self.assertNotIn("tools", request)
+        client._client.close.assert_called_once()
+        client.chat.side_effect = OSError()
+        with self.assertRaises(OSError):
+            module.prepare_voice(messages)
+        self.assertEqual(client._client.close.call_count, 2)
+        module._backend_instance = Mock()
+        with self.assertRaises(TypeError):
+            module.prepare_voice(messages)
+
     def test_memory_extraction_uses_bounded_local_json_inference_without_tools(self):
         module, sdk = load_backend()
         sdk.Client.return_value.chat.return_value = types.SimpleNamespace(message=types.SimpleNamespace(content='{"evidence":[]}',tool_calls=None))

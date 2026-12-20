@@ -23,11 +23,15 @@ VOICE_TYPE = "application/vnd.kira.voice+ndjson"
 
 
 def _first_frame(text_ready: bool, elapsed: float) -> bytes:
-    if text_ready:
+    if text_ready and elapsed <= 0.65:
         return b'{"startup":"ready","pcm":"'
     # A slow first window may indicate contention with the language model.
     if elapsed <= 0.5:
         return b'{"startup":"flow","pcm":"'
+    if elapsed <= 0.65:
+        return b'{"startup":"guarded","pcm":"'
+    if text_ready:
+        return b'{"startup":"settling","pcm":"'
     return b'{"pcm":"'
 
 
@@ -48,8 +52,8 @@ def voice_response(
     synthesize: Callable[[str, Emitter], Awaitable[None]],
 ) -> StreamingResponse:
     stream = VoiceSentences()
-    started = time.monotonic()
-    timing: dict[str, int] = {}
+    started = stream.started
+    timing = stream.timing
 
     async def produce() -> None:
         # Keep the prediction budget for audible text in this request only.
@@ -64,7 +68,7 @@ def voice_response(
         total = 0
         try:
             while True:
-                item = await asyncio.to_thread(stream.receive)
+                item = await asyncio.to_thread(stream.next_audio, bool(total))
                 if item is None:
                     if producer.done() and stream.events.empty():
                         await producer
@@ -81,6 +85,7 @@ def voice_response(
                     continue
                 try:
                     requested = time.monotonic()
+                    stream.mark("speech_request_ms")
                     async with aclosing(_audio(item["sentence"], synthesize)) as audio:
                         async for block in audio:
                             prefix = b'{"pcm":"'

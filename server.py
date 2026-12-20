@@ -99,6 +99,7 @@ EXECUTION_SETTINGS = ExecutionSettings.load()
 REQUEST_SCHEDULER = RequestScheduler(EXECUTION_SETTINGS)
 SPEECH_WORKER = SerialWorker("homecortex-speech")
 VOICE_PREVIEWS = VoicePreviews()
+_voice_prepare_after = 0.0
 TTS_WORKER = SerialWorker("homecortex-tts")
 LOCAL_LLM_WORKER = SerialWorker("homecortex-local-llm")
 atexit.register(SPEECH_WORKER.close)
@@ -395,6 +396,7 @@ def _chat_llm(messages, tools=None):
     stream = current_stream()
     if isinstance(stream, VoiceSentences):
         stream.enabled = not tools
+        stream.mark("model_ms")
     if stream is not None:
         chat_phase("thinking")
         operation = lambda: llm.chat_stream(messages, tools, stream)
@@ -1863,6 +1865,35 @@ async def proactive_alert(request: Request):
         raise HTTPException(status_code=502, detail=f"ESP32 unreachable : {e}")
 
 
+@app.post("/chat/thread/voice/prepare")
+async def prepare_voice_prefix(request: Request) -> Response:
+    global _voice_prepare_after
+    satellite = authenticate_satellite(request)
+    if not satellite or not satellite.get("is_chat") or not satellite["id"]:
+        raise HTTPException(status_code=403, detail="Registered chat client required")
+    async for chunk in request.stream():
+        if chunk:
+            raise HTTPException(status_code=400, detail="Expected empty request")
+    now = asyncio.get_running_loop().time()
+    instruction = LANG._d.get("voice_focus", {}).get("instruction")
+    if (
+        USE_LLM == 1 and llm.backend_name() == "ollama" and instruction
+        and not REQUEST_SCHEDULER.pending and now >= _voice_prepare_after
+    ):
+        # Only the static prefix is shared. No client records enter this request.
+        _voice_prepare_after = now + 15
+        messages = CONVERSATION_CONTEXT.messages(
+            user_text=".", satellite={"room": ""}, history=[], date="",
+            memory_context="", spoken=True, direct_instruction=instruction,
+        )
+        try:
+            with spoken_summary():
+                await _dispatch(("voice-prefix", 0), llm.prepare_voice, messages)
+        except (HTTPError, ResponseError, OSError, TypeError, ValueError, RuntimeError) as error:
+            raise HTTPException(status_code=503, detail="Voice preparation unavailable") from error
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
 @app.post("/chat/thread/stream")
 @app.post("/chat/thread/voice")
 @app.post("/chat/thread/voice/preview")
@@ -1889,6 +1920,9 @@ async def threaded_chat(request: Request) -> Response:
         with current_thread.set(thread):
             if isinstance(content, bytes):
                 transcript = await VOICE_PREVIEWS.take(VOICE_PREVIEWS.key(identity, thread.name, content))
+                stream = current_stream()
+                if isinstance(stream, VoiceSentences):
+                    stream.mark("preview_wait_ms")
                 return await _dispatch(identity, _process_audio, content, satellite, transcript)
             with text_chat():
                 return await _dispatch(identity, _run_pipeline, content, satellite)

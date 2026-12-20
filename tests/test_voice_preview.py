@@ -5,6 +5,7 @@
 import asyncio
 import base64
 import io
+import json
 import unittest
 import wave
 from unittest.mock import AsyncMock
@@ -23,6 +24,33 @@ def recording(rate: int = 16000) -> bytes:
 
 
 class PreviewTests(unittest.IsolatedAsyncioTestCase):
+    async def test_static_preparation_requires_idle_authenticated_chat(self):
+        async with endpoint_fixture() as (s, client):
+            url = "/chat/thread/voice/prepare"
+            headers = {"X-Token": "synthetic_one"}
+            self.assertEqual((await client.post(url, headers=headers)).status_code, 403)
+            s.SATELLITES_TABLE["synthetic_one"]["is_chat"] = True
+            self.assertEqual(
+                (await client.post(url, headers=headers, content=b"x")).status_code, 400
+            )
+            s.llm.prepare_voice.reset_mock()
+            for _ in range(2):
+                self.assertEqual(
+                    (await client.post(url, headers=headers)).status_code, 204
+                )
+            s.llm.prepare_voice.assert_called_once()
+            messages = s.llm.prepare_voice.call_args.args[0]
+            self.assertEqual([m["role"] for m in messages], ["system", "user", "user"])
+            self.assertEqual(messages[-1]["content"], ".")
+            self.assertEqual(
+                json.loads(messages[1]["content"]),
+                {"date": "", "room": "", "location": ""},
+            )
+            s._voice_prepare_after = 0
+            s.llm.prepare_voice.side_effect = OSError()
+            self.assertEqual((await client.post(url, headers=headers)).status_code, 503)
+            s.stt.transcribe.assert_not_called()
+
     async def test_isolation_and_expiry(self):
         previews = VoicePreviews(1, 0.01)
         key = previews.key(1, "thread", b"one")

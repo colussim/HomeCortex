@@ -19,6 +19,28 @@ from transport.voice_response import VOICE_TYPE, _first_frame, voice_response
 
 
 class SentenceTests(unittest.TestCase):
+    def test_only_queued_continuations_share_a_segment(self):
+        stream = VoiceSentences()
+        stream.enabled = True
+        answer = "Opening line. Another line. Last sentence."
+        stream.emit({"type": "delta", "text": answer})
+        stream.finish({"reply": answer}, answer)
+        self.assertEqual(stream.next_audio(False), {"sentence": "Opening line."})
+        self.assertEqual(
+            stream.next_audio(True), {"sentence": "Another line. Last sentence."}
+        )
+        self.assertEqual(stream.next_audio(True), {"result": {"reply": answer}})
+
+    def test_continuation_never_waits_for_another_sentence_or_splits_it(self):
+        stream = VoiceSentences()
+        stream.enabled = True
+        text = "a" * 211 + "."
+        stream.emit({"type": "delta", "text": text + " Next line. "})
+        self.assertEqual(stream.next_audio(True), {"sentence": text})
+        self.assertEqual(stream.next_audio(True), {"sentence": "Next line."})
+        stream.finish({}, text + " Next line.")
+        self.assertEqual(stream.next_audio(True), {"result": {}})
+
     def test_direct_requests_preserve_live_tools(self):
         for language, question, live in [
             (
@@ -96,8 +118,10 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
     def test_startup_policy_at_window_limit(self):
         for complete, delay, expected in [
             (False, 0.5, "flow"),
-            (False, 0.501, None),
-            (True, 0.8, "ready"),
+            (False, 0.501, "guarded"),
+            (False, 0.651, None),
+            (True, 0.8, "settling"),
+            (True, 0.65, "ready"),
         ]:
             frame = json.loads(_first_frame(complete, delay) + b'YWI="}')
             self.assertEqual(frame.get("startup"), expected)

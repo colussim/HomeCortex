@@ -3,7 +3,9 @@
 # SPDX-License-Identifier: MIT
 
 
+import queue
 import re
+import time
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -46,11 +48,41 @@ class VoiceSentences(ChatStream):
         self.text = ""
         self.offset = 0
         self.count = 0
+        self.started = time.monotonic()
+        self.timing: dict[str, int] = {}
+        self._deferred: dict[str, Any] | None = None
+
+    def mark(self, name: str) -> None:
+        self.timing.setdefault(name, round((time.monotonic() - self.started) * 1000))
+
+    def next_audio(self, continuation: bool) -> dict[str, Any] | None:
+        item, self._deferred = self._deferred, None
+        if item is None:
+            item = self.receive()
+        if not continuation or not item or "sentence" not in item:
+            return item
+        # Keep the opening immediate. Pack only queued continuations within one codec segment.
+        text = item["sentence"]
+        while len(text) < 220:
+            try:
+                following = self.events.get_nowait()
+            except queue.Empty:
+                break
+            if (
+                "sentence" not in following
+                or len(text) + 1 + len(following["sentence"]) > 220
+            ):
+                self._deferred = following
+                break
+            text += " " + following["sentence"]
+        return {"sentence": text}
 
     def emit(self, event: dict[str, Any]) -> None:
         self.check()
         if event["type"] != "delta" or not self.enabled or self.personalized:
             return
+        if not self.text:
+            self.mark("first_token_ms")
         if self.count >= 12 or len(self.text) >= 8000:
             return
         self.text += event["text"]

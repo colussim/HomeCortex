@@ -991,10 +991,18 @@ produces a direct answer without tools. Complete sentences can then reach
 Voxtral while the remaining text is still being generated. If a direct
 answer ends before a sentence boundary, Core sends the validated final
 speech in the same response. Only the first PCM event can include an
-optional startup hint. The ready value indicates completed text. The
-flow value indicates concurrent speech with the first audio available
-within 500 ms of requesting synthesis. Use a conservative playback
-reserve when this hint is missing. Keep the
+optional startup hint. Completed text signals ready within 650 ms of the
+first synthesis request and settling afterward. Concurrent text signals
+flow within 500 ms or guarded up to 650 ms. Keep a conservative playback
+reserve without a hint. Subsequent sentences already waiting for speech
+can share one synthesis call up to 220 characters. Core never waits for
+another sentence to fill a segment.
+
+On explicit voice activation a registered chat client may send an empty
+`POST /chat/thread/voice/prepare`. This optional request prepares the
+shared instruction with one discarded Ollama token, without user data,
+tools or history. It skips busy periods and has a 15 second global cooldown
+per process. Recording and normal submission remain independent. Keep the
 `voice_direct_prefixes`, `voice_live_terms` and `voice_focus` locale resources
 synchronized with the server. Eligible hands free turns select relevant
 authorized facts and use verbatim excerpts from long chat histories.
