@@ -77,4 +77,14 @@ class VoiceSentences(ChatStream):
             remaining = spoken[len(prefix) :].strip()
             if remaining:
                 super().emit({"sentence": remaining})
+        elif (
+            self.direct
+            and self.enabled
+            and not self.personalized
+            and result.get("status") == "success"
+            and 0 < len(spoken) <= 8000
+            and spoken.strip()
+        ):
+            # A single sentence can finish without a following whitespace token.
+            super().emit({"sentence": spoken})
         super().emit({"result": result})

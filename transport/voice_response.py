@@ -22,6 +22,15 @@ from transport.speech_response import Emitter, speech_frames
 VOICE_TYPE = "application/vnd.kira.voice+ndjson"
 
 
+def _first_frame(text_ready: bool, elapsed: float) -> bytes:
+    if text_ready:
+        return b'{"startup":"ready","pcm":"'
+    # A slow first window may indicate contention with the language model.
+    if elapsed <= 0.5:
+        return b'{"startup":"flow","pcm":"'
+    return b'{"pcm":"'
+
+
 async def _audio(
     text: str, synthesize: Callable[[str, Emitter], Awaitable[None]]
 ) -> AsyncGenerator[bytes]:
@@ -71,16 +80,21 @@ def voice_response(
                 if interrupted:
                     continue
                 try:
+                    requested = time.monotonic()
                     async with aclosing(_audio(item["sentence"], synthesize)) as audio:
                         async for block in audio:
+                            prefix = b'{"pcm":"'
                             if not total:
-                                timing["audio_ms"] = round(
-                                    (time.monotonic() - started) * 1000
+                                now = time.monotonic()
+                                timing["audio_ms"] = round((now - started) * 1000)
+                                timing["synthesis_ms"] = round((now - requested) * 1000)
+                                prefix = _first_frame(
+                                    "text_ms" in timing, now - requested
                                 )
                             total += len(block)
                             if total > 180 * 48000:
                                 raise ValueError("Voice response exceeds limit")
-                            yield b'{"pcm":"' + base64.b64encode(block) + b'"}\n'
+                            yield prefix + base64.b64encode(block) + b'"}\n'
                 except OSError, RuntimeError, ValueError:
                     interrupted = True
                     logging.getLogger(__name__).warning("Voice playback interrupted")

@@ -15,7 +15,7 @@ from services.chat_stream import current_stream
 from services.inference_profile import is_spoken_summary
 from services.voice_sentences import VoiceSentences, direct_answer
 from tests.test_chat_stream import endpoint_fixture
-from transport.voice_response import VOICE_TYPE, voice_response
+from transport.voice_response import VOICE_TYPE, _first_frame, voice_response
 
 
 class SentenceTests(unittest.TestCase):
@@ -93,6 +93,55 @@ class SentenceTests(unittest.TestCase):
 
 
 class VoiceTests(unittest.IsolatedAsyncioTestCase):
+    def test_startup_policy_at_window_limit(self):
+        for complete, delay, expected in [
+            (False, 0.5, "flow"),
+            (False, 0.501, None),
+            (True, 0.8, "ready"),
+        ]:
+            frame = json.loads(_first_frame(complete, delay) + b'YWI="}')
+            self.assertEqual(frame.get("startup"), expected)
+
+    async def test_final_direct_reply_uses_one_synthesis_and_one_hint(self):
+        async def model():
+            stream = current_stream()
+            stream.direct = stream.enabled = True
+            stream.emit({"type": "delta", "text": "A single answer."})
+            return {"status": "success", "reply": "A single answer."}
+
+        async def speak(text, emit):
+            self.assertEqual(text, "A single answer.")
+            emit(b"ab")
+            emit(b"cd")
+
+        response = voice_response(model, str, speak)
+        frames = [json.loads(line) async for line in response.body_iterator]
+        self.assertEqual(
+            frames[:-1],
+            [
+                {"pcm": "YWI=", "startup": "ready"},
+                {"pcm": "Y2Q="},
+            ],
+        )
+        self.assertEqual(frames[-1]["result"]["status"], "success")
+        self.assertGreaterEqual(frames[-1]["timing"]["synthesis_ms"], 0)
+
+    def test_final_speech_requires_a_bounded_confirmed_direct_answer(self):
+        for enabled, personal, status, spoken in [
+            (False, False, "success", "Tool reply"),
+            (True, True, "success", "Personal reply"),
+            (True, False, "ignored", "No reply"),
+            (True, False, "success", " "),
+            (True, False, "success", "a" * 8001),
+        ]:
+            stream = VoiceSentences()
+            stream.direct = True
+            stream.enabled = enabled
+            stream.personalized = personal
+            result = {"status": status}
+            stream.finish(result, spoken)
+            self.assertEqual(stream.events.get_nowait(), {"result": result})
+
     async def test_audio_arrives_while_model_is_paused(self):
         release = asyncio.Event()
         calls = []
@@ -110,9 +159,9 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
 
         response = voice_response(model, str, speak)
         events = response.body_iterator
-        self.assertEqual(
-            json.loads(await asyncio.wait_for(anext(events), 2)), {"pcm": "YWI="}
-        )
+        frame = json.loads(await asyncio.wait_for(anext(events), 2))
+        self.assertEqual(frame["pcm"], "YWI=")
+        self.assertNotEqual(frame.get("startup"), "ready")
         self.assertEqual(calls, ["First sentence."])
         release.set()
         rest = [json.loads(line) async for line in events]

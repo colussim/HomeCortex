@@ -988,7 +988,13 @@ The ordinary WAV route retains its existing profile.
 Hands free clients may request `application/vnd.kira.voice+ndjson` on
 `POST /chat/thread/voice`. For eligible conversational questions the model
 produces a direct answer without tools. Complete sentences can then reach
-Voxtral while the remaining text is still being generated. Keep the
+Voxtral while the remaining text is still being generated. If a direct
+answer ends before a sentence boundary, Core sends the validated final
+speech in the same response. Only the first PCM event can include an
+optional startup hint. The ready value indicates completed text. The
+flow value indicates concurrent speech with the first audio available
+within 500 ms of requesting synthesis. Use a conservative playback
+reserve when this hint is missing. Keep the
 `voice_direct_prefixes`, `voice_live_terms` and `voice_focus` locale resources
 synchronized with the server. Eligible hands free turns select relevant
 authorized facts and use verbatim excerpts from long chat histories.
