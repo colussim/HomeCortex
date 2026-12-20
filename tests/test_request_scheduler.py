@@ -44,6 +44,21 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         for scheduler in self.schedulers:
             await scheduler.aclose()
 
+    async def test_speech_priority_keeps_identity_and_frees_the_only_worker(self):
+        scheduler = self.scheduler(request_workers=1)
+        ready = asyncio.Event()
+        calls = []
+        first = asyncio.create_task(
+            scheduler.run(1, calls.append, "turn", before_slot=ready.wait)
+        )
+        await until(lambda: scheduler.pending == 1)
+        second = asyncio.create_task(scheduler.run(1, calls.append, "followup"))
+        await asyncio.wait_for(scheduler.run(2, calls.append, "audio"), 1)
+        self.assertEqual(calls, ["audio"])
+        ready.set()
+        await asyncio.gather(first, second)
+        self.assertEqual(calls, ["audio", "turn", "followup"])
+
     async def test_different_identities_overlap_without_blocking_event_loop(self):
         scheduler = self.scheduler()
         first, second, release = self.event(), self.event(), self.event()

@@ -1000,9 +1000,19 @@ another sentence to fill a segment.
 
 On explicit voice activation a registered chat client may send an empty
 `POST /chat/thread/voice/prepare`. This optional request prepares the
-shared instruction with one discarded Ollama token, without user data,
-tools or history. It skips busy periods and has a 15 second global cooldown
-per process. Recording and normal submission remain independent. Keep the
+system instruction alone with one discarded Ollama token, without user
+data, tools, placeholder turns or history. Preparation skips busy periods
+and has a 15 second cooldown per process. Direct speech that generated
+text extends the cooldown to 90 seconds to protect recent context. Ollama
+controls the actual amount of prefix reuse.
+
+Core skips optional transcription previews while the scheduler is busy.
+Always submit the confirmed recording even after a successful preview.
+New confirmed turns keep their place in the identity queue and yield for
+up to 650 ms while Voxtral starts the first audio block. This wait counts
+toward the existing queue deadline and leaves the worker free for synthesis.
+An existing generation continues normally. Recording and normal submission
+remain independent. Keep the
 `voice_direct_prefixes`, `voice_live_terms` and `voice_focus` locale resources
 synchronized with the server. Eligible hands free turns select relevant
 authorized facts and use verbatim excerpts from long chat histories.

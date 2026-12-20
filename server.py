@@ -63,7 +63,7 @@ from services.stage_timing import observation, record_model, timed
 from services.thread_context import current_thread, scope
 from services.voice_context import VoiceFocus, general_topic
 from services.voice_input_filter import VoiceInputFilter
-from services.voice_preview import VoicePreviews
+from services.voice_preview import VoiceAdmission, VoicePreviews
 from services.voice_sentences import VoiceSentences, direct_answer
 from transport.chat_memory import memory_change
 from transport.chat_response import chat_response
@@ -99,7 +99,7 @@ EXECUTION_SETTINGS = ExecutionSettings.load()
 REQUEST_SCHEDULER = RequestScheduler(EXECUTION_SETTINGS)
 SPEECH_WORKER = SerialWorker("homecortex-speech")
 VOICE_PREVIEWS = VoicePreviews()
-_voice_prepare_after = 0.0
+VOICE_ADMISSION = VoiceAdmission()
 TTS_WORKER = SerialWorker("homecortex-tts")
 LOCAL_LLM_WORKER = SerialWorker("homecortex-local-llm")
 atexit.register(SPEECH_WORKER.close)
@@ -409,9 +409,13 @@ def _chat_llm(messages, tools=None):
     return result
 
 
-async def _dispatch(identity, operation, *args, **kwargs):
+async def _dispatch(identity: Any, operation: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     try:
-        return await REQUEST_SCHEDULER.run(identity, operation, *args, **kwargs)
+        turn = operation is _process_audio or operation is _run_pipeline
+        return await REQUEST_SCHEDULER.run(
+            identity, operation, *args,
+            before_slot=VOICE_ADMISSION.yield_to_speech if turn else None, **kwargs,
+        )
     except RequestBusy as error:
         raise HTTPException(status_code=503, detail="Service temporarily busy", headers={"Retry-After": "1"}) from error
 
@@ -1867,7 +1871,6 @@ async def proactive_alert(request: Request):
 
 @app.post("/chat/thread/voice/prepare")
 async def prepare_voice_prefix(request: Request) -> Response:
-    global _voice_prepare_after
     satellite = authenticate_satellite(request)
     if not satellite or not satellite.get("is_chat") or not satellite["id"]:
         raise HTTPException(status_code=403, detail="Registered chat client required")
@@ -1878,17 +1881,18 @@ async def prepare_voice_prefix(request: Request) -> Response:
     instruction = LANG._d.get("voice_focus", {}).get("instruction")
     if (
         USE_LLM == 1 and llm.backend_name() == "ollama" and instruction
-        and not REQUEST_SCHEDULER.pending and now >= _voice_prepare_after
+        and not REQUEST_SCHEDULER.pending and not VOICE_ADMISSION.starting
+        and now >= VOICE_ADMISSION.prepare_after
     ):
         # Only the static prefix is shared. No client records enter this request.
-        _voice_prepare_after = now + 15
+        VOICE_ADMISSION.prepare_after = now + 15
         messages = CONVERSATION_CONTEXT.messages(
             user_text=".", satellite={"room": ""}, history=[], date="",
             memory_context="", spoken=True, direct_instruction=instruction,
         )
         try:
             with spoken_summary():
-                await _dispatch(("voice-prefix", 0), llm.prepare_voice, messages)
+                await _dispatch(("voice-prefix", 0), llm.prepare_voice, messages[:1])
         except (HTTPError, ResponseError, OSError, TypeError, ValueError, RuntimeError) as error:
             raise HTTPException(status_code=503, detail="Voice preparation unavailable") from error
     return Response(status_code=204, headers={"Cache-Control": "no-store"})
@@ -1907,6 +1911,8 @@ async def threaded_chat(request: Request) -> Response:
     if preview:
         if not isinstance(content, bytes) or thread.history or not valid_preview(content):
             raise HTTPException(status_code=400, detail="Invalid voice preview")
+        if REQUEST_SCHEDULER.pending or VOICE_ADMISSION.starting:
+            return Response(status_code=204, headers={"Cache-Control": "no-store"})
         try:
             await VOICE_PREVIEWS.prepare(
                 VOICE_PREVIEWS.key(identity, thread.name, content),
@@ -1923,7 +1929,10 @@ async def threaded_chat(request: Request) -> Response:
                 stream = current_stream()
                 if isinstance(stream, VoiceSentences):
                     stream.mark("preview_wait_ms")
-                return await _dispatch(identity, _process_audio, content, satellite, transcript)
+                result = await _dispatch(identity, _process_audio, content, satellite, transcript)
+                if isinstance(stream, VoiceSentences) and stream.direct and stream.text:
+                    VOICE_ADMISSION.retain_prefix()
+                return result
             with text_chat():
                 return await _dispatch(identity, _run_pipeline, content, satellite)
 
@@ -1935,6 +1944,7 @@ async def threaded_chat(request: Request) -> Response:
                 lambda text, emit: _dispatch(
                     ("voice-output", identity), TTS_WORKER.call, tts_backend.stream_pcm, text, emit,
                 ),
+                admission=VOICE_ADMISSION,
             )
         return JSONResponse(await process())
     return chat_response(process)

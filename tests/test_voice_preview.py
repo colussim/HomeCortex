@@ -5,12 +5,11 @@
 import asyncio
 import base64
 import io
-import json
 import unittest
 import wave
 from unittest.mock import AsyncMock
 
-from services.voice_preview import VoicePreviews
+from services.voice_preview import VoiceAdmission, VoicePreviews
 from tests.test_chat_stream import endpoint_fixture
 from transport.thread_request import valid_preview
 
@@ -24,6 +23,26 @@ def recording(rate: int = 16000) -> bytes:
 
 
 class PreviewTests(unittest.IsolatedAsyncioTestCase):
+    async def test_opening_snapshot_is_bounded_and_cancellation_safe(self):
+        admission = VoiceAdmission()
+        await admission.yield_to_speech()
+        with admission.opening():
+            waiter = asyncio.create_task(admission.yield_to_speech())
+            await asyncio.sleep(0)
+            self.assertFalse(waiter.done())
+            with admission.opening():
+                await admission.yield_to_speech(timeout=0)
+                self.assertTrue(admission.starting)
+                cancelled = asyncio.create_task(admission.yield_to_speech())
+                await asyncio.sleep(0)
+                cancelled.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await cancelled
+            self.assertTrue(admission.starting)
+        with admission.opening():
+            await asyncio.wait_for(waiter, 0.25)
+        self.assertFalse(admission.starting)
+
     async def test_static_preparation_requires_idle_authenticated_chat(self):
         async with endpoint_fixture() as (s, client):
             url = "/chat/thread/voice/prepare"
@@ -40,13 +59,16 @@ class PreviewTests(unittest.IsolatedAsyncioTestCase):
                 )
             s.llm.prepare_voice.assert_called_once()
             messages = s.llm.prepare_voice.call_args.args[0]
-            self.assertEqual([m["role"] for m in messages], ["system", "user", "user"])
-            self.assertEqual(messages[-1]["content"], ".")
-            self.assertEqual(
-                json.loads(messages[1]["content"]),
-                {"date": "", "room": "", "location": ""},
+            self.assertEqual([m["role"] for m in messages], ["system"])
+            self.assertIn(
+                s.LANG._d["voice_focus"]["instruction"], messages[0]["content"]
             )
-            s._voice_prepare_after = 0
+            s.VOICE_ADMISSION.prepare_after = 0
+            with s.VOICE_ADMISSION.opening():
+                self.assertEqual(
+                    (await client.post(url, headers=headers)).status_code, 204
+                )
+            s.llm.prepare_voice.assert_called_once()
             s.llm.prepare_voice.side_effect = OSError()
             self.assertEqual((await client.post(url, headers=headers)).status_code, 503)
             s.stt.transcribe.assert_not_called()
@@ -124,6 +146,10 @@ class PreviewTests(unittest.IsolatedAsyncioTestCase):
                     ).status_code,
                     400,
                 )
+            s.stt.transcribe.assert_not_called()
+            with s.VOICE_ADMISSION.opening():
+                skipped = await client.post(url, json=body, headers=headers)
+                self.assertEqual(skipped.status_code, 204)
             s.stt.transcribe.assert_not_called()
             s.stt.transcribe.side_effect = RuntimeError("Unavailable")
             failed = await client.post(url, json=body, headers=headers)

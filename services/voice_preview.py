@@ -4,9 +4,41 @@
 
 import asyncio
 import hashlib
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 
-type Key = tuple[int, str, bytes]
+Key = tuple[int, str, bytes]
+
+
+class VoiceAdmission:
+    """Coordinate optional work and the first audio window on the server loop."""
+
+    def __init__(self) -> None:
+        self._openings: set[asyncio.Future[None]] = set()
+        self.prepare_after = 0.0
+
+    @property
+    def starting(self) -> bool:
+        return bool(self._openings)
+
+    @contextmanager
+    def opening(self) -> Iterator[None]:
+        pending: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._openings.add(pending)
+        try:
+            yield
+        finally:
+            self._openings.remove(pending)
+            pending.set_result(None)
+
+    async def yield_to_speech(self, timeout: float = 0.65) -> None:
+        # Snapshot existing openings so later arrivals cannot extend the wait.
+        if self._openings:
+            await asyncio.wait(tuple(self._openings), timeout=timeout)
+
+    def retain_prefix(self) -> None:
+        # A real turn already evaluated the instruction and possibly more history.
+        self.prepare_after = asyncio.get_running_loop().time() + 90
 
 
 class VoicePreviews:

@@ -13,6 +13,7 @@ import yaml
 
 from services.chat_stream import current_stream
 from services.inference_profile import is_spoken_summary
+from services.voice_preview import VoiceAdmission
 from services.voice_sentences import VoiceSentences, direct_answer
 from tests.test_chat_stream import endpoint_fixture
 from transport.voice_response import VOICE_TYPE, _first_frame, voice_response
@@ -167,6 +168,7 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(stream.events.get_nowait(), {"result": result})
 
     async def test_audio_arrives_while_model_is_paused(self):
+        admission = VoiceAdmission()
         release = asyncio.Event()
         calls = []
 
@@ -179,12 +181,14 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
 
         async def speak(text, emit):
             calls.append(text)
+            self.assertEqual(admission.starting, len(calls) == 1)
             emit(b"ab")
 
-        response = voice_response(model, str, speak)
+        response = voice_response(model, str, speak, admission)
         events = response.body_iterator
         frame = json.loads(await asyncio.wait_for(anext(events), 2))
         self.assertEqual(frame["pcm"], "YWI=")
+        self.assertFalse(admission.starting)
         self.assertNotEqual(frame.get("startup"), "ready")
         self.assertEqual(calls, ["First sentence."])
         release.set()
@@ -213,6 +217,8 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(stopped.is_set())
 
     async def test_failure_marks_result_without_replaying(self):
+        admission = VoiceAdmission()
+
         async def model():
             stream = current_stream()
             stream.enabled = True
@@ -225,8 +231,11 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs(level="WARNING"):
             events = [
                 json.loads(x)
-                async for x in voice_response(model, str, speak).body_iterator
+                async for x in voice_response(
+                    model, str, speak, admission
+                ).body_iterator
             ]
+        self.assertFalse(admission.starting)
         self.assertEqual(
             events,
             [{"result": {"reply": "First sentence. Next."}, "interrupted": True}],
@@ -261,6 +270,11 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
                 rows = [json.loads(line) for line in result.text.splitlines()]
                 self.assertEqual(len(rows), 3 if early else 1)
                 self.assertEqual(rows[-1]["result"]["heard"], query)
+                if early:
+                    self.assertGreater(
+                        s.VOICE_ADMISSION.prepare_after,
+                        asyncio.get_running_loop().time() + 85,
+                    )
                 self.assertEqual(
                     s.llm.chat_stream.call_args.args[1], None if early else s.KIRA_TOOLS
                 )

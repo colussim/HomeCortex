@@ -9,9 +9,11 @@ import logging
 import math
 import threading
 import time
+from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
+from typing import Any
 
 from services.stage_timing import record
 
@@ -100,7 +102,10 @@ class RequestScheduler:
     def pending(self):
         return self._pending
 
-    async def run(self, identity, function, *args, **kwargs):
+    async def run(
+        self, identity: Any, function: Callable[..., Any], *args: Any,
+        before_slot: Callable[[], Awaitable[None]] | None = None, **kwargs: Any,
+    ) -> Any:
         if self._closed or self._pending >= self.settings.max_pending_requests:
             raise RequestBusy("Request admission capacity reached")
         entry = self._identities.get(identity)
@@ -114,7 +119,7 @@ class RequestScheduler:
         context = contextvars.copy_context()
         task = asyncio.create_task(
             self._execute(
-                entry, state, partial(context.run, partial(function, *args, **kwargs))
+                entry, state, partial(context.run, partial(function, *args, **kwargs)), before_slot
             )
         )
         self._jobs.add(task)
@@ -144,7 +149,10 @@ class RequestScheduler:
                 task.cancel()
             raise
 
-    async def _execute(self, entry, state, operation):
+    async def _execute(
+        self, entry: _Identity, state: _Job, operation: Callable[[], Any],
+        before_slot: Callable[[], Awaitable[None]] | None,
+    ) -> Any:
         identity_acquired = slot_acquired = False
         started = time.perf_counter()
         try:
@@ -152,6 +160,9 @@ class RequestScheduler:
                 async with asyncio.timeout(self.settings.queue_timeout_seconds):
                     await entry.lock.acquire()
                     identity_acquired = True
+                    # Preserve turn order without occupying a worker needed for audio.
+                    if before_slot is not None:
+                        await before_slot()
                     await self._slots.acquire()
                     slot_acquired = True
             except TimeoutError as error:

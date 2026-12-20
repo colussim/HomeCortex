@@ -9,13 +9,14 @@ import json
 import logging
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
-from contextlib import aclosing, suppress
+from contextlib import aclosing, nullcontext, suppress
 from typing import Any
 
 from starlette.responses import StreamingResponse
 
 from services.chat_stream import streaming_chat
 from services.inference_profile import spoken_summary
+from services.voice_preview import VoiceAdmission
 from services.voice_sentences import VoiceSentences
 from transport.speech_response import Emitter, speech_frames
 
@@ -36,13 +37,18 @@ def _first_frame(text_ready: bool, elapsed: float) -> bytes:
 
 
 async def _audio(
-    text: str, synthesize: Callable[[str, Emitter], Awaitable[None]]
+    text: str,
+    synthesize: Callable[[str, Emitter], Awaitable[None]],
+    priority: VoiceAdmission | None,
 ) -> AsyncGenerator[bytes]:
     async with aclosing(speech_frames(lambda emit: synthesize(text, emit))) as frames:
-        async for block in frames:
+        with priority.opening() if priority else nullcontext():
+            block = await anext(frames, None)
+        while block is not None:
             if len(block) == 4:
                 return
             yield block[4:]
+            block = await anext(frames, None)
     raise RuntimeError("Incomplete sentence audio")
 
 
@@ -50,6 +56,7 @@ def voice_response(
     operation: Callable[[], Awaitable[dict[str, Any]]],
     spoken: Callable[[str], str],
     synthesize: Callable[[str, Emitter], Awaitable[None]],
+    admission: VoiceAdmission | None = None,
 ) -> StreamingResponse:
     stream = VoiceSentences()
     started = stream.started
@@ -86,7 +93,10 @@ def voice_response(
                 try:
                     requested = time.monotonic()
                     stream.mark("speech_request_ms")
-                    async with aclosing(_audio(item["sentence"], synthesize)) as audio:
+                    priority = None if total else admission
+                    async with aclosing(
+                        _audio(item["sentence"], synthesize, priority)
+                    ) as audio:
                         async for block in audio:
                             prefix = b'{"pcm":"'
                             if not total:
