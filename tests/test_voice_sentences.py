@@ -168,6 +168,7 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
 
             def model(messages, tools, stream):
                 self.assertTrue(is_spoken_summary())
+                self.assertEqual(stream.direct, early)
                 stream.emit({"type": "delta", "text": "Première phrase. Une"})
                 return {"content": "Première phrase. Une autre.", "raw": {}}
 

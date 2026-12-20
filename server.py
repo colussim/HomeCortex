@@ -970,6 +970,8 @@ def router_llm(user_text: str, satellite: dict) -> tuple[str, str, bool]:
             user_text, LANG._d, [*HA_ALIAS_MAP, *HA_ROOMS]
         )
     history, focus, instruction = _voice_prompt(user_text, history, direct)
+    if isinstance(stream, VoiceSentences):
+        stream.direct = bool(instruction)
     memory_context = (
         memory.build_memory_context(sat_id, focus=focus) if focus else memory.build_memory_context(sat_id)
     )

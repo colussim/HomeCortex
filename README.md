@@ -997,6 +997,11 @@ wording use the original supplied history. The gateway sends up to ten
 exchanges. The original messages, stored notes and permissions stay intact.
 General knowledge requests use compact spoken instructions while identity
 questions retain the full persona. Typed chat keeps its original context.
+For short factual voice questions the localized instruction favors one
+precise sentence. Longer requests can open with four to six words and
+continue naturally. These are style targets without a word limit. Ollama can
+continue across paragraph breaks within the existing token budget. The
+first complete sentence and the rest of the answer use one generation.
 Short, single, impersonal voice requests can skip the additional model call
 for semantic note extraction. The authorized memory lookup still runs.
 When it returns no relevant notes and there is no speaker, the compact

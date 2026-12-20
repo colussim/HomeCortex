@@ -22,6 +22,7 @@ from services.chat_stream import (
     streaming_chat,
 )
 from services.request_scheduler import ExecutionSettings, RequestScheduler
+from services.voice_sentences import VoiceSentences
 from tests.test_llm_residency import load_backend
 from tests.test_voice_routing_integration import load_server
 from transport.chat_response import chat_response
@@ -94,6 +95,30 @@ class ChatStreamStateTests(unittest.TestCase):
         self.assertEqual(options["model"], "configured-model")
         self.assertEqual(options["options"]["num_ctx"], 4096)
         sdk.Client.return_value._client.close.assert_called_once()
+
+    def test_direct_speech_keeps_paragraphs_without_changing_other_model_requests(self):
+        backend, sdk = load_backend()
+        direct = VoiceSentences()
+        direct.enabled = direct.direct = True
+        for stream, tools, keep_breaks in [
+            (direct, None, True),
+            (direct, [{"type": "function"}], False),
+            (VoiceSentences(), None, False),
+            (ChatStream(), None, False),
+        ]:
+            sdk.Client.return_value.chat.return_value = iter([
+                model_chunk("An opening sentence."),
+                model_chunk("\n\nThe explanation follows.", done=True),
+            ])
+            result = backend.chat_stream([], tools, stream)
+            options = sdk.Client.return_value.chat.call_args.kwargs["options"]
+            self.assertEqual(options["num_predict"], backend.LLM_NUM_PREDICT)
+            if keep_breaks:
+                self.assertNotIn("stop", options)
+                self.assertEqual(stream.receive(), {"sentence": "An opening sentence."})
+                self.assertEqual(result["content"], "An opening sentence.\n\nThe explanation follows.")
+            else:
+                self.assertEqual(options["stop"], [".\n", "\n\n"])
 
     def test_tool_selection_retracts_draft_and_suppresses_later_model_prose(self):
         backend, sdk = load_backend()

@@ -38,6 +38,7 @@ from dotenv import load_dotenv
 
 from services.chat_stream import ChatStream
 from services.inference_profile import is_spoken_summary, is_text_chat
+from services.voice_sentences import VoiceSentences
 
 load_dotenv()
 
@@ -272,7 +273,11 @@ class _OllamaBackend:
         calls: list = []
         last = None
         try:
-            chunks = client.chat(**self._chat_options(messages, tools), stream=True)
+            request = self._chat_options(messages, tools)
+            if isinstance(stream, VoiceSentences) and stream.direct and not tools:
+                # A paragraph break after the opener must not discard the requested explanation.
+                request["options"].pop("stop")
+            chunks = client.chat(**request, stream=True)
             try:
                 for chunk in chunks:
                     stream.check()

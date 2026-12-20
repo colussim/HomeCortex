@@ -41,6 +41,7 @@ class VoiceSentences(ChatStream):
     def __init__(self) -> None:
         super().__init__()
         self.enabled = False
+        self.direct = False
         self.personalized = False
         self.text = ""
         self.offset = 0
